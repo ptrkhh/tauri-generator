@@ -1,0 +1,19 @@
+# The G1 spike's Android template (docs/superpowers/plans/2026-11-29-android-apk.md):
+# a minimal Tauri app, built in CI with the placeholder application ID
+# app.webwrap.template. Not part of the main workspace.
+[package]
+name = "webwrap-android-template"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+name = "webwrap_android_template_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = "=2.6.3"
+
+[dependencies]
+tauri = "=2.11.5"
+
+[workspace]

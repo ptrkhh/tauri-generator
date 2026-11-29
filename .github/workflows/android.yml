@@ -1,0 +1,81 @@
+name: android
+
+# G1 spike (docs/superpowers/plans/2026-11-29-android-apk.md): build the
+# Android template APK and report what the rewrite has to deal with.
+on:
+  push:
+    branches: [main, "feat/**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  template:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Toolchain
+        run: |
+          rustup target add aarch64-linux-android x86_64-linux-android
+          echo "NDK_HOME=$ANDROID_NDK_LATEST_HOME" >> "$GITHUB_ENV"
+          echo "BUILD_TOOLS=$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)" >> "$GITHUB_ENV"
+          echo "NDK: $ANDROID_NDK_LATEST_HOME"
+
+      - name: Generate the Android project
+        working-directory: android/template
+        run: |
+          # The workspace lockfile keeps the template on the same pins.
+          cp ../../Cargo.lock .
+          mkdir -p icons
+          cp ../../docs/windows-runs/fixtures/photopea-red.png icons/icon.png
+          npx -y @tauri-apps/cli@2.11.4 android init --ci
+          gradle=gen/android/app/build.gradle.kts
+          sed -i 's/applicationId = "dev.webwrap.runtime"/applicationId = "app.webwrap.template"/' "$gradle"
+          grep -n 'applicationId\|namespace' "$gradle"
+          grep -q 'applicationId = "app.webwrap.template"' "$gradle"
+          mkdir -p gen/android/app/src/main/assets
+          echo '{}' > gen/android/app/src/main/assets/webwrap-spec.json
+
+      - name: Build the template APK
+        working-directory: android/template
+        env:
+          # 16 KB pages for Android 15+ devices, whatever the NDK's default.
+          RUSTFLAGS: -C link-arg=-Wl,-z,max-page-size=16384
+        run: npx -y @tauri-apps/cli@2.11.4 android build --apk --ci --target aarch64 x86_64
+
+      - name: Inspect the template
+        run: |
+          apk=$(find android/template/gen/android/app/build/outputs/apk -name '*.apk' | head -1)
+          echo "built: $apk"
+          cp "$apk" template.apk
+          ls -l template.apk
+          echo "::group::badging"; "$BUILD_TOOLS/aapt2" dump badging template.apk; echo "::endgroup::"
+          echo "::group::manifest"; "$BUILD_TOOLS/aapt2" dump xmltree --file AndroidManifest.xml template.apk; echo "::endgroup::"
+          echo "::group::resource packages"; "$BUILD_TOOLS/aapt2" dump resources template.apk | grep -i '^package\|Package name'; echo "::endgroup::"
+          echo "::group::entries"; unzip -lv template.apk; echo "::endgroup::"
+          mkdir unpacked && (cd unpacked && unzip -q ../template.apk)
+          echo "::group::placeholder hits (UTF-8, then UTF-16)"
+          grep -rla 'app\.webwrap\.template' unpacked || true
+          grep -rlaP 'a\x00p\x00p\x00\.\x00w\x00e\x00b\x00w\x00r\x00a\x00p\x00\.\x00t\x00e\x00m\x00p' unpacked || true
+          echo "::endgroup::"
+          echo "::group::ELF LOAD alignment"
+          for so in unpacked/lib/*/*.so; do echo "$so"; readelf -lW "$so" | grep LOAD; done
+          echo "::endgroup::"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-template
+          path: template.apk
