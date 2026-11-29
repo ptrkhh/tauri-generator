@@ -39,8 +39,7 @@ jobs:
         run: |
           # The workspace lockfile keeps the template on the same pins.
           cp ../../Cargo.lock .
-          mkdir -p icons
-          cp ../../docs/windows-runs/fixtures/photopea-red.png icons/icon.png
+          node icon.mjs
           npx -y @tauri-apps/cli@2.11.4 android init --ci
           gradle=gen/android/app/build.gradle.kts
           sed -i 's/applicationId = "dev.webwrap.runtime"/applicationId = "app.webwrap.template"/' "$gradle"
