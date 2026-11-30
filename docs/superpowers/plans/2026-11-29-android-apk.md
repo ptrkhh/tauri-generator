@@ -76,6 +76,12 @@ Spec: [`../specs/2026-11-29-android-apk-design.md`](../specs/2026-11-29-android-
 
 ## G2 Android runtime: branch `feat/android-runtime`
 
+**Done 2026-12-01.** Evidence: [`../../evidence/2026-12-01-android-runtime.md`](../../evidence/2026-12-01-android-runtime.md).
+
+- Pop-ups reach the browser through the `MainActivity` delegate, measured with Chrome. API 24-25 keeps Android's default.
+- Two things were added in review: pop-ups need a user gesture, and the bundled origins are refused once the site opens.
+- The test apps are now webwrap-apk's `spike` example.
+
 Starts from the G1 verdict ([`../../spikes/2026-11-29-android-template-rewrite.md`](../../spikes/2026-11-29-android-template-rewrite.md)). Gates 2 and 14 (Android half).
 
 ### Decisions made here

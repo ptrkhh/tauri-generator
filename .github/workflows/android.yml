@@ -34,22 +34,17 @@ jobs:
           echo "BUILD_TOOLS=$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)" >> "$GITHUB_ENV"
           echo "NDK: $ANDROID_NDK_LATEST_HOME"
 
-      - name: Generate the Android project
+      - name: Prepare the template
         working-directory: android/template
         run: |
           # The workspace lockfile keeps the template on the same pins.
           cp ../../Cargo.lock .
           node icon.mjs
-          # The CLI comes from package-lock.json: init records how it was
-          # run, and Gradle's rustBuild task calls it back as `npm run tauri`.
+          # gen/android is committed (placeholder applicationId, MainActivity).
+          # The CLI comes from package-lock.json; Gradle's rustBuild task
+          # calls it back as `npm run tauri`.
           npm ci
-          npm run tauri -- android init --ci
-          gradle=gen/android/app/build.gradle.kts
-          sed -i 's/applicationId = "dev.webwrap.runtime"/applicationId = "app.webwrap.template"/' "$gradle"
-          grep -n 'applicationId\|namespace' "$gradle"
-          grep -q 'applicationId = "app.webwrap.template"' "$gradle"
-          mkdir -p gen/android/app/src/main/assets
-          echo '{}' > gen/android/app/src/main/assets/webwrap-spec.json
+          grep -q 'applicationId = "app.webwrap.template"' gen/android/app/build.gradle.kts
 
       - name: Build the template APK
         working-directory: android/template
@@ -57,6 +52,18 @@ jobs:
           # 16 KB pages for Android 15+ devices, whatever the NDK's default.
           RUSTFLAGS: -C link-arg=-Wl,-z,max-page-size=16384
         run: npm run tauri -- android build --apk --ci --target aarch64 x86_64
+
+      - name: MainActivity forwards what wry's chrome client overrides
+        run: |
+          gen=android/template/gen/android/app/src/main/java/dev/webwrap/runtime
+          wry=$(grep -oE 'override fun [A-Za-z]+' "$gen/generated/RustWebChromeClient.kt" | grep -vE 'onPermissionSelect|onActivityResult' | sort -u)
+          ours=$(sed -n '/^class PopupsToBrowser/,$p' "$gen/MainActivity.kt" | grep -oE 'override fun [A-Za-z]+' | grep -vE 'onCreateWindow|shouldOverrideUrlLoading' | sort -u)
+          echo "$wry"
+          if [ "$wry" != "$ours" ]; then
+            echo "FAIL: PopupsToBrowser must forward exactly what RustWebChromeClient overrides"
+            diff <(echo "$wry") <(echo "$ours") || true
+            exit 1
+          fi
 
       - name: Inspect the template
         run: |
@@ -108,7 +115,7 @@ jobs:
       - name: Rewrite and sign
         run: |
           set -o pipefail
-          cargo run --release -p webwrap-apk --bin webwrap-apk-spike -- template.apk out | tee -a "$GITHUB_ENV"
+          cargo run --release -p webwrap-apk --example spike -- template.apk out | tee -a "$GITHUB_ENV"
           ls -l template.apk out
 
       - name: Static checks
@@ -136,8 +143,8 @@ jobs:
             done
             echo "::endgroup::"
             case $apk in
-              a|a2|a-otherkey) check "package: name='$PKG_A'" "$badging" "$f"; check "label='Photopea'" "$badging" "$f" ;;
-              b) check "package: name='$PKG_B'" "$badging" "$f"; check "label='VS Code'" "$badging" "$f" ;;
+              a|a2|a-otherkey) check "package: name='$PKG_A'" "$badging" "$f"; check "label='Example A'" "$badging" "$f" ;;
+              b) check "package: name='$PKG_B'" "$badging" "$f"; check "label='Example B'" "$badging" "$f" ;;
             esac
           done
           check "versionCode='2'" "$("$BUILD_TOOLS/aapt2" dump badging out/a2.apk)" a2

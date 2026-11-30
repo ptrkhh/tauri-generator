@@ -108,3 +108,10 @@ pub fn app_identity(canonical_url: &str) -> String {
         .map(|byte| format!("{byte:02x}"))
         .collect()
 }
+
+/// The Android application ID for an app identity: `app.webwrap.a<app-id>`
+/// (base design, "URL identity"). The `a` keeps the last segment starting
+/// with a letter, as Java package names require.
+pub fn android_application_id(app_id: &str) -> String {
+    format!("app.webwrap.a{app_id}")
+}

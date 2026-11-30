@@ -1,4 +1,4 @@
-use webwrap_spec::{app_identity, canonicalize_url, IdentityError};
+use webwrap_spec::{android_application_id, app_identity, canonicalize_url, IdentityError};
 
 /// These vectors are a permanent contract. An app's identity decides whether
 /// regenerating a URL updates the existing app or creates a second one, so
@@ -129,5 +129,15 @@ fn a_host_and_port_is_not_mistaken_for_a_scheme() {
     assert_eq!(
         canonicalize_url("twitter.com:8443/path").unwrap(),
         "https://twitter.com:8443/path"
+    );
+}
+
+#[test]
+fn android_application_id_vector() {
+    // Photopea's identity, the one the G1 spike installed.
+    let identity = app_identity(&canonicalize_url("https://www.photopea.com/").unwrap());
+    assert_eq!(
+        android_application_id(&identity),
+        "app.webwrap.a873756fbe97a1384"
     );
 }
