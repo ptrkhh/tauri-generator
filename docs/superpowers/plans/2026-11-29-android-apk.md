@@ -1,6 +1,6 @@
 # Android APK plan (sub-project G)
 
-Spec: [`../specs/2026-11-29-android-apk-design.md`](../specs/2026-11-29-android-apk-design.md). One phase per branch, merged after CI. G1 is done with a **go**. G2-G4, below, were planned from its verdict and await the user's approval.
+Spec: [`../specs/2026-11-29-android-apk-design.md`](../specs/2026-11-29-android-apk-design.md). One phase per branch, merged after CI. G1 is done with a **go**. G2-G4, below, were planned from its verdict and approved by the user on 2026-11-30.
 
 ## G1 spike: branch `feat/android-spike`
 
