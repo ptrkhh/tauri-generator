@@ -10,6 +10,7 @@
 /** @typedef {{ wrappedUrl: string, appId: string, slug: string, name: string, adapter: string,
  *   associations: Row[], candidates: Candidate[], problem: string | null }} Discovery */
 /** @typedef {{ path: string, replaced: 'none' | 'sameApp' | 'otherApp' }} Written */
+/** @typedef {{ outputs: Written[], apk: Written | null, versionCode: number | null, needsFloor: boolean }} Generated */
 
 const SIDE = 256;
 const ADAPTERS = /** @type {Record<string, string>} */ ({
@@ -200,9 +201,11 @@ async function find(event) {
   }
 }
 
+/** The folder of the last generation, for the Android version prompt. */
+let lastFolder = '';
+
 async function generate() {
   if (!found || !icons[selected]) return;
-  const button = /** @type {HTMLButtonElement} */ ($('generate'));
   /** @type {string | null} */
   let folder;
   try {
@@ -211,12 +214,23 @@ async function generate() {
     say(String(error), true);
     return;
   }
-  if (!folder) return;
+  if (folder) await make(folder, null);
+}
+
+/**
+ * Generate into `folder`. `installedVersion` answers the prompt shown after
+ * a restore of the Android signing key.
+ * @param {string} folder @param {number | null} installedVersion
+ */
+async function make(folder, installedVersion) {
+  if (!found || !icons[selected]) return;
+  const button = /** @type {HTMLButtonElement} */ ($('generate'));
+  lastFolder = folder;
   button.disabled = true;
   say('Generating…');
   try {
-    /** @type {Written[]} */
-    const written = await invoke('generate', {
+    /** @type {Generated} */
+    const generated = await invoke('generate', {
       request: {
         url: found.wrappedUrl,
         name: /** @type {HTMLInputElement} */ ($('name')).value.trim(),
@@ -225,15 +239,19 @@ async function generate() {
         associations: found.associations.filter((row) => row.ticked).map((row) => row.assoc),
         iconPng: Array.from(icons[selected].png),
         outDir: folder,
+        installedVersion,
       },
     });
     const list = $('outputs');
     list.replaceChildren();
-    for (const output of written) {
+    /** @type {[Written, string][]} */
+    const rows = generated.outputs.map((output) => [output, '']);
+    if (generated.apk) rows.push([generated.apk, ` (Android version ${generated.versionCode})`]);
+    for (const [output, note] of rows) {
       const item = document.createElement('li');
       const path = document.createElement('span');
       path.className = 'path';
-      path.textContent = `${output.path}: ${REPLACED[output.replaced] ?? output.replaced} `;
+      path.textContent = `${output.path}: ${REPLACED[output.replaced] ?? output.replaced}${note} `;
       const reveal = document.createElement('button');
       reveal.type = 'button';
       reveal.textContent = 'Show in folder';
@@ -241,6 +259,7 @@ async function generate() {
       item.append(path, reveal);
       list.append(item);
     }
+    $('floor').hidden = !generated.needsFloor;
     $('result').hidden = false;
     say('');
   } catch (error) {
@@ -280,7 +299,36 @@ async function upload() {
   renderGallery();
 }
 
+/** @param {SubmitEvent} event */
+function answerFloor(event) {
+  event.preventDefault();
+  const version = Number(/** @type {HTMLInputElement} */ ($('floor-version')).value);
+  if (lastFolder && Number.isInteger(version) && version >= 0) make(lastFolder, version);
+}
+
+async function backup() {
+  try {
+    const path = await invoke('backup_android_key');
+    if (path) say(`Saved the Android signing key to ${path}. Keep that file private.`);
+  } catch (error) {
+    say(String(error), true);
+  }
+}
+
+async function restore() {
+  if (!confirm("Replace this PC's Android signing key with a backup? Apps signed with the current key could then no longer be updated from this PC.")) return;
+  try {
+    const path = await invoke('restore_android_key');
+    if (path) say(`Restored the Android signing key from ${path}. Each app's installed version is checked the next time its APK is made.`);
+  } catch (error) {
+    say(String(error), true);
+  }
+}
+
 $('find').addEventListener('submit', find);
+$('floor-form').addEventListener('submit', answerFloor);
+$('backup').addEventListener('click', backup);
+$('restore').addEventListener('click', restore);
 $('add-assoc').addEventListener('submit', addAssoc);
 $('generate').addEventListener('click', generate);
 $('upload').addEventListener('change', upload);

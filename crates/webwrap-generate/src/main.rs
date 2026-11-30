@@ -21,7 +21,7 @@ const USAGE: &str = "usage:
                             [--assoc <.ext> <mime type> <description>]...
                             [--template-x64 <exe> --template-arm64 <exe>]
                             [--android <state.json> [--template-apk <apk>]] [--no-exe]
-  webwrap-generate inspect --input <exe>";
+  webwrap-generate inspect --input <exe or apk>";
 
 #[derive(Debug)]
 struct GenerateArgs {
@@ -225,6 +225,23 @@ fn run_generate(args: GenerateArgs) -> Value {
 }
 
 fn run_inspect(path: PathBuf) -> Value {
+    if path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("apk"))
+    {
+        // Verifies the v2 signature before reading anything else.
+        let report = webwrap_apk::inspect(&read(&path)).unwrap_or_else(|error| exit(1, error));
+        let app_id = serde_json::from_slice::<Value>(&report.spec)
+            .ok()
+            .and_then(|spec| spec.get("appId").cloned());
+        return json!({
+            "package": report.package,
+            "versionCode": report.version_code,
+            "label": report.label,
+            "appId": app_id,
+            "specBytes": report.spec.len(),
+        });
+    }
     let report = inspect(&read(&path)).unwrap_or_else(|error| exit(1, error));
     let app_id = report
         .spec

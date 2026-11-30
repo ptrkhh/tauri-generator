@@ -4465,6 +4465,7 @@ dependencies = [
  "serde",
  "tauri",
  "tauri-build",
+ "webwrap-apk",
  "webwrap-discover",
  "webwrap-pack",
  "webwrap-spec",

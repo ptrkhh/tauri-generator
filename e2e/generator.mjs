@@ -76,9 +76,15 @@ run(async () => {
     assert(state.assocs.includes('.gentest'), `associations: ${state.assocs}`);
   }, explain);
 
-  await check('Generate asks for a folder in the Windows picker and writes both apps', async () => {
+  /** `localhost.apk` through `webwrap-generate inspect`, which verifies its v2 signature. */
+  const apk = () => JSON.parse(execFileSync(INSPECT, ['inspect', '--input', path.join(folder, 'localhost.apk')], { encoding: 'utf8' }));
+
+  await check('Generate asks for a folder in the Windows picker and writes both apps and the APK', async () => {
     const shown = await generate();
-    assert((shown.match(/created/g) ?? []).length === 2, `result: ${shown}`);
+    assert((shown.match(/created/g) ?? []).length === 3, `result: ${shown}`);
+    assert(shown.includes('localhost.apk: created (Android version 1)'), `result: ${shown}`);
+    const android = apk();
+    assert(android.label === 'Gen Test' && android.versionCode === 1 && android.package === `app.webwrap.a${android.appId}`, JSON.stringify(android));
     for (const arch of ['x64', 'arm64']) {
       const file = path.join(folder, `localhost-${arch}.exe`);
       const report = JSON.parse(execFileSync(INSPECT, ['inspect', '--input', file], { encoding: 'utf8' }));
@@ -89,9 +95,10 @@ run(async () => {
     assert(JSON.stringify(self.fileAssociations.map((a) => a.extension)) === '[".gentest"]', `associations: ${JSON.stringify(self.fileAssociations)}`);
   }, explain);
 
-  await check('generating again into the same folder updates both apps', async () => {
+  await check('generating again into the same folder updates both apps and the APK, with a higher version', async () => {
     const shown = await generate();
-    assert((shown.match(/updated/g) ?? []).length === 2, `result: ${shown}`);
+    assert((shown.match(/updated/g) ?? []).length === 3, `result: ${shown}`);
+    assert(apk().versionCode === 2, `apk: ${JSON.stringify(apk())}`);
   }, explain);
 
   server.close();
