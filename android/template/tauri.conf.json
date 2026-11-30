@@ -4,6 +4,6 @@
   "version": "0.1.0",
   "identifier": "dev.webwrap.runtime",
   "build": { "frontendDist": "ui" },
-  "app": { "windows": [{ "title": "WebWrap Template" }] },
+  "app": { "windows": [] },
   "bundle": { "active": true, "icon": ["icons/icon.png"] }
 }

@@ -11,7 +11,7 @@ use std::io::Cursor;
 use std::path::Path;
 
 use webwrap_apk::{rewrite, sign, Assoc, Edit, Key};
-use webwrap_spec::{app_identity, canonicalize_url};
+use webwrap_spec::{android_application_id, app_identity, canonicalize_url};
 
 struct Site {
     url: &'static str,
@@ -32,7 +32,7 @@ fn edit(site: &Site, version_code: u32) -> Result<Edit, String> {
     let url = canonicalize_url(site.url).map_err(|e| e.to_string())?;
     let (extension, mime_type) = site.assoc;
     Ok(Edit {
-        application_id: format!("app.webwrap.a{}", app_identity(&url)),
+        application_id: android_application_id(&app_identity(&url)),
         label: site.label.into(),
         version_code,
         version_name: format!("0.1.{version_code}"),

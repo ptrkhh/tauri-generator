@@ -64,5 +64,5 @@ adb shell input tap $((w / 2)) $((h / 4)); sleep 4
 adb shell am start -W -n "$PKG_B/dev.webwrap.runtime.MainActivity"; sleep 3
 adb shell input tap $((w / 2)) $((h * 3 / 4)); sleep 4
 adb shell am start -W -n "$PKG_B/dev.webwrap.runtime.MainActivity"; sleep 2
-adb logcat -d | grep -E 'webwrap|ActivityTaskManager: START|Chromium|chrome' | tail -40 || true
-adb exec-out screencap -p > popup.png || true
+echo "-- webwrap lines"; adb logcat -d -s webwrap | tr -d '\r' || true
+echo "-- VIEW starts"; adb logcat -d | tr -d '\r' | grep -E 'START u0 .*act=android.intent.action.VIEW' | cut -c1-300 || true

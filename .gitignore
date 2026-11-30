@@ -6,6 +6,7 @@
 /.playwright-mcp/
 /android/template/target/
 /android/template/node_modules/
+/android/template/gen/schemas/
 # Made by CI: the workspace lockfile (same pins) and icon.mjs's placeholder icon.
 /android/template/Cargo.lock
 /android/template/icons/
