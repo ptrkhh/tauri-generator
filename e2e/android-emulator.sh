@@ -4,7 +4,8 @@
 # PKG_B from webwrap-apk-spike, and its APKs in out/.
 set -euo pipefail
 
-trap 'echo "::group::logcat"; adb logcat -d | tail -300; echo "::endgroup::"' ERR
+# logcat on any failure, explicit exits included.
+trap 'rc=$?; if [ "$rc" -ne 0 ]; then echo "::group::logcat"; adb logcat -d | tail -300; echo "::endgroup::"; fi' EXIT
 
 # The whole dump first: grep -m1 on the pipe would SIGPIPE dumpsys under pipefail.
 field() { # <package> <pattern>

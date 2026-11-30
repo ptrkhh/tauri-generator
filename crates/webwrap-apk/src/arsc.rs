@@ -104,15 +104,18 @@ pub fn launcher_icons(arsc: &[u8]) -> Result<Vec<String>, String> {
         if u16_at(chunk, 0)? != RES_TABLE_TYPE {
             continue;
         }
-        let id = usize::from(chunk[8]);
+        let (id, flags) = match chunk.get(8..10) {
+            Some(&[id, flags]) => (usize::from(id), flags),
+            _ => return Err("resources.arsc: type chunk cut short".into()),
+        };
         if types.get(id.wrapping_sub(1)).map(String::as_str) != Some("mipmap") {
             continue;
         }
-        if chunk[9] != 0 {
+        if flags != 0 {
             // Sparse or 16-bit offsets: template drift; fail loudly in CI.
             return Err(format!(
                 "resources.arsc: unsupported type flags {:#x}",
-                chunk[9]
+                flags
             ));
         }
         let header = usize::from(u16_at(chunk, 2)?);

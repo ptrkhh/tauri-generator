@@ -65,8 +65,15 @@ pub fn rewrite(template: &[u8], edit: &Edit) -> Result<Vec<u8>, String> {
     if icons.is_empty() {
         return Err("the template has no launcher icons".into());
     }
-    if arsc::package_name(&table)? == PLACEHOLDER {
-        arsc::set_package_name(&mut table, &edit.application_id)?;
+    // The template's table carries the placeholder; anything else is drift
+    // that would leave it disagreeing with the manifest's package.
+    match arsc::package_name(&table)? {
+        name if name == PLACEHOLDER => arsc::set_package_name(&mut table, &edit.application_id)?,
+        name => {
+            return Err(format!(
+                "resources.arsc's package is {name}, not {PLACEHOLDER}"
+            ))
+        }
     }
     let icon = image::load_from_memory_with_format(&edit.icon_png, ImageFormat::Png)
         .map_err(|e| format!("the icon is not a PNG: {e}"))?
@@ -196,6 +203,7 @@ pub fn edit_manifest(xml: &[u8], edit: &Edit) -> Result<Vec<u8>, String> {
             }
         }
         match name.as_str() {
+            "application" => set(attrs, "label", LABEL, Value::Str(edit.label.clone())),
             "manifest" => {
                 let code = Value::Typed {
                     data_type: axml::TYPE_INT_DEC,

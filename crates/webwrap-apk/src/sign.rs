@@ -84,18 +84,23 @@ fn spki(pair: &EcdsaKeyPair) -> Vec<u8> {
     [&SPKI_P256[..], pair.public_key().as_ref()].concat()
 }
 
-/// The total size of the DER element at the start of `b`.
+/// The total size of the DER element at the start of `b`, if `b` holds it all.
 fn der_len(b: &[u8]) -> Option<usize> {
     let first = *b.get(1)? as usize;
-    if first < 0x80 {
-        return Some(2 + first);
-    }
-    let n = first & 0x7f;
-    let len = b
-        .get(2..2 + n)?
-        .iter()
-        .fold(0usize, |acc, &x| acc << 8 | x as usize);
-    Some(2 + n + len)
+    let total = if first < 0x80 {
+        2 + first
+    } else {
+        let n = first & 0x7f;
+        if n > 4 {
+            return None;
+        }
+        let len = b
+            .get(2..2 + n)?
+            .iter()
+            .fold(0usize, |acc, &x| acc << 8 | x as usize);
+        (2 + n).checked_add(len)?
+    };
+    (total <= b.len()).then_some(total)
 }
 
 fn tlv(tag: u8, content: &[u8]) -> Vec<u8> {
@@ -376,5 +381,9 @@ mod tests {
         let other = Key::generate().unwrap();
         let mixed = [&key.pkcs8[..], &other.cert[..]].concat();
         assert!(Key::load(&mixed).is_err());
+        let saved = key.save();
+        for cut in [0, 1, 50, saved.len() - 1] {
+            assert!(Key::load(&saved[..cut]).is_err(), "cut at {cut}");
+        }
     }
 }

@@ -141,7 +141,9 @@ jobs:
             esac
           done
           check "versionCode='2'" "$("$BUILD_TOOLS/aapt2" dump badging out/a2.apk)" a2
-          cmp a.cert a2.cert && cmp a.cert b.cert && ! cmp -s a.cert a-otherkey.cert
+          # Plain ifs: bash -e ignores a failure inside && lists and after !.
+          if ! cmp a.cert a2.cert || ! cmp a.cert b.cert; then echo "FAIL: one key, different signer certs"; exit 1; fi
+          if cmp -s a.cert a-otherkey.cert; then echo "FAIL: the second key has the first key's cert"; exit 1; fi
           echo "all static checks passed"
 
       - name: Enable KVM
@@ -151,7 +153,7 @@ jobs:
           sudo udevadm trigger --name-match=kvm
 
       - name: Emulator checks (API 35, x86_64)
-        uses: reactivecircus/android-emulator-runner@v2.38.0
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
           api-level: 35
           arch: x86_64
