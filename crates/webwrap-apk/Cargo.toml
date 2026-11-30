@@ -9,4 +9,6 @@ edition = "2021"
 
 [dependencies]
 flate2 = "=1.1.10"
+image = { version = "=0.25.10", default-features = false, features = ["png"] }
 ring = "=0.17.14"
+webwrap-spec = { path = "../webwrap-spec" }

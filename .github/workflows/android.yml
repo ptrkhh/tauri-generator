@@ -81,3 +81,80 @@ jobs:
         with:
           name: android-template
           path: template.apk
+
+  # G1 steps 2-3: rewrite the template for two made-up sites, sign them, and
+  # check them with Android's own tools and in an x86_64 emulator.
+  spike:
+    needs: template
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-template
+
+      - name: Toolchain
+        run: echo "BUILD_TOOLS=$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)" >> "$GITHUB_ENV"
+
+      - name: Unit tests, the real template included
+        env:
+          WEBWRAP_APK_TEMPLATE: ${{ github.workspace }}/template.apk
+        run: |
+          cargo clippy -p webwrap-apk --all-targets -- -D warnings
+          cargo test -p webwrap-apk -- --nocapture
+
+      - name: Rewrite and sign
+        run: |
+          set -o pipefail
+          cargo run --release -p webwrap-apk --bin webwrap-apk-spike -- template.apk out | tee -a "$GITHUB_ENV"
+          ls -l template.apk out
+
+      - name: Static checks
+        run: |
+          set -o pipefail
+          check() { grep -q "$1" <<<"$2" || { echo "FAIL: $3 lacks: $1"; exit 1; }; }
+          for apk in a a2 b a-otherkey; do
+            f=out/$apk.apk
+            echo "::group::$apk"
+            "$BUILD_TOOLS/apksigner" verify --verbose --print-certs --min-sdk-version 24 "$f" | tee verify.txt
+            check "Verified using v2 scheme (APK Signature Scheme v2): true" "$(cat verify.txt)" "$f"
+            grep 'SHA-256 digest' verify.txt > "$apk.cert"
+            "$BUILD_TOOLS/zipalign" -c -P 16 -v 4 "$f" | tail -1
+            badging=$("$BUILD_TOOLS/aapt2" dump badging "$f")
+            grep -E "^package|^application:|^launchable-activity|^native-code" <<<"$badging"
+            "$BUILD_TOOLS/aapt2" dump xmltree --file AndroidManifest.xml "$f" | sed -n '/E: activity/,/E: provider/p'
+            "$BUILD_TOOLS/aapt2" dump resources "$f" | grep 'Package name'
+            rm -rf x && mkdir x && (cd x && unzip -q "../$f")
+            if grep -rlaF app.webwrap.template x \
+              || grep -rlaP 'a\x00p\x00p\x00\.\x00w\x00e\x00b\x00w\x00r\x00a\x00p\x00\.\x00t\x00e\x00m\x00p' x; then
+              echo "FAIL: $f still contains the placeholder"; exit 1
+            fi
+            for so in x/lib/*/*.so; do
+              readelf -lW "$so" | awk -v so="$so" '$1 == "LOAD" && $NF != "0x4000" { print "FAIL: " so ": " $0; bad = 1 } END { exit bad }'
+            done
+            echo "::endgroup::"
+            case $apk in
+              a|a2|a-otherkey) check "package: name='$PKG_A'" "$badging" "$f"; check "label='Photopea'" "$badging" "$f" ;;
+              b) check "package: name='$PKG_B'" "$badging" "$f"; check "label='VS Code'" "$badging" "$f" ;;
+            esac
+          done
+          check "versionCode='2'" "$("$BUILD_TOOLS/aapt2" dump badging out/a2.apk)" a2
+          cmp a.cert a2.cert && cmp a.cert b.cert && ! cmp -s a.cert a-otherkey.cert
+          echo "all static checks passed"
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Emulator checks (API 35, x86_64)
+        uses: reactivecircus/android-emulator-runner@v2.38.0
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          script: bash e2e/android-emulator.sh

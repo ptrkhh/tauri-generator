@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# G1 emulator checks (docs/superpowers/plans/2026-11-29-android-apk.md), run
+# by the android workflow inside android-emulator-runner. Needs PKG_A and
+# PKG_B from webwrap-apk-spike, and its APKs in out/.
+set -euo pipefail
+
+trap 'echo "::group::logcat"; adb logcat -d | tail -300; echo "::endgroup::"' ERR
+
+dump() { adb shell dumpsys package "$1" | tr -d '\r'; }
+
+refused() { # <expected error> <apk>
+  local out
+  if out=$(adb install -r "$2" 2>&1); then
+    echo "FAIL: $2 installed, expected $1"
+    exit 1
+  fi
+  echo "$out"
+  grep -q "$1" <<<"$out" || { echo "FAIL: $2 was refused, but not with $1"; exit 1; }
+  echo "ok: $2 refused with $1"
+}
+
+echo "== gate 2: two apps side by side"
+adb install out/a.apk
+adb install out/b.apk
+packages=$(adb shell pm list packages | tr -d '\r')
+grep -x "package:$PKG_A" <<<"$packages"
+grep -x "package:$PKG_B" <<<"$packages"
+
+echo "== launch each"
+for pkg in "$PKG_A" "$PKG_B"; do
+  adb shell am start -W -n "$pkg/dev.webwrap.runtime.MainActivity"
+  sleep 5
+  pid=$(adb shell pidof "$pkg" | tr -d '\r') || true
+  [ -n "$pid" ] || { echo "FAIL: $pkg is not running 5 s after launch"; exit 1; }
+  echo "ok: $pkg running as pid $pid"
+done
+
+echo "== gate 3: a higher version updates in place"
+first=$(dump "$PKG_A" | grep -m1 firstInstallTime)
+adb install -r out/a2.apk
+dump "$PKG_A" | grep -m1 'versionCode=2 ' || { echo "FAIL: $PKG_A is not at version 2"; exit 1; }
+[ "$(dump "$PKG_A" | grep -m1 firstInstallTime)" = "$first" ] || { echo "FAIL: the update reinstalled"; exit 1; }
+echo "ok: updated, $first kept"
+
+echo "== refusals"
+refused INSTALL_FAILED_VERSION_DOWNGRADE out/a.apk
+refused INSTALL_FAILED_UPDATE_INCOMPATIBLE out/a-otherkey.apk
+
+echo "all emulator checks passed"

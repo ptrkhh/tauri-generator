@@ -47,26 +47,47 @@ pub struct Attr {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Event {
-    StartNs { line: u32, prefix: Option<String>, uri: String },
-    EndNs { line: u32, prefix: Option<String>, uri: String },
-    Start { line: u32, ns: Option<String>, name: String, attrs: Vec<Attr> },
-    End { line: u32, ns: Option<String>, name: String },
-    Cdata { line: u32, text: String, value: Value },
+    StartNs {
+        line: u32,
+        prefix: Option<String>,
+        uri: String,
+    },
+    EndNs {
+        line: u32,
+        prefix: Option<String>,
+        uri: String,
+    },
+    Start {
+        line: u32,
+        ns: Option<String>,
+        name: String,
+        attrs: Vec<Attr>,
+    },
+    End {
+        line: u32,
+        ns: Option<String>,
+        name: String,
+    },
+    Cdata {
+        line: u32,
+        text: String,
+        value: Value,
+    },
 }
 
-fn u16_at(b: &[u8], at: usize) -> Result<u16, String> {
+pub(crate) fn u16_at(b: &[u8], at: usize) -> Result<u16, String> {
     b.get(at..at + 2)
         .map(|s| u16::from_le_bytes([s[0], s[1]]))
         .ok_or_else(|| format!("binary XML is cut short at {at}"))
 }
 
-fn u32_at(b: &[u8], at: usize) -> Result<u32, String> {
+pub(crate) fn u32_at(b: &[u8], at: usize) -> Result<u32, String> {
     b.get(at..at + 4)
         .map(|s| u32::from_le_bytes([s[0], s[1], s[2], s[3]]))
         .ok_or_else(|| format!("binary XML is cut short at {at}"))
 }
 
-fn decode_pool(chunk: &[u8]) -> Result<Vec<String>, String> {
+pub(crate) fn decode_pool(chunk: &[u8]) -> Result<Vec<String>, String> {
     let header = u16_at(chunk, 2)? as usize;
     let count = u32_at(chunk, 8)? as usize;
     let flags = u32_at(chunk, 16)?;
@@ -137,7 +158,7 @@ pub fn decode(bytes: &[u8]) -> Result<Vec<Event>, String> {
         }
         let chunk = &bytes[at..at + size];
         let header = u16_at(chunk, 2)? as usize;
-        let line = if kind >= RES_XML_START_NAMESPACE && kind <= RES_XML_CDATA {
+        let line = if (RES_XML_START_NAMESPACE..=RES_XML_CDATA).contains(&kind) {
             u32_at(chunk, 8)?
         } else {
             0
@@ -146,7 +167,10 @@ pub fn decode(bytes: &[u8]) -> Result<Vec<Event>, String> {
         match kind {
             RES_STRING_POOL => pool = decode_pool(chunk)?,
             RES_XML_RESOURCE_MAP => {
-                ids = (header..size).step_by(4).map(|o| u32_at(chunk, o)).collect::<Result<_, _>>()?;
+                ids = (header..size)
+                    .step_by(4)
+                    .map(|o| u32_at(chunk, o))
+                    .collect::<Result<_, _>>()?;
             }
             RES_XML_START_NAMESPACE | RES_XML_END_NAMESPACE => {
                 let prefix = s(&pool, u32_at(chunk, ext)?)?;
@@ -181,7 +205,12 @@ pub fn decode(bytes: &[u8]) -> Result<Vec<Event>, String> {
                         },
                     });
                 }
-                events.push(Event::Start { line, ns, name, attrs });
+                events.push(Event::Start {
+                    line,
+                    ns,
+                    name,
+                    attrs,
+                });
             }
             RES_XML_END_ELEMENT => events.push(Event::End {
                 line,
@@ -238,7 +267,10 @@ impl Pool {
             if units.len() > 0x7fff {
                 data.extend_from_slice(&((0x8000 | (units.len() >> 16)) as u16).to_le_bytes());
             }
-            data.extend_from_slice(&(units.len() as u16 & if units.len() > 0x7fff { 0xffff } else { 0x7fff }).to_le_bytes());
+            data.extend_from_slice(
+                &(units.len() as u16 & if units.len() > 0x7fff { 0xffff } else { 0x7fff })
+                    .to_le_bytes(),
+            );
             for u in units {
                 data.extend_from_slice(&u.to_le_bytes());
             }
@@ -320,7 +352,12 @@ pub fn encode(events: &[Event]) -> Vec<u8> {
                 ext.extend_from_slice(&pool.plain(uri).to_le_bytes());
                 node(&mut body, kind, *line, &ext);
             }
-            Event::Start { line, ns, name, attrs } => {
+            Event::Start {
+                line,
+                ns,
+                name,
+                attrs,
+            } => {
                 let mut sorted: Vec<&Attr> = attrs.iter().collect();
                 sorted.sort_by_key(|a| (a.res_id.is_none(), a.res_id.unwrap_or(0)));
                 let index_of = |want: &str| {
@@ -396,12 +433,20 @@ mod tests {
     #[test]
     fn decodes_a_real_manifest() {
         let events = decode(MANIFEST).unwrap();
-        let Event::Start { name, attrs, .. } = events.iter().find(|e| matches!(e, Event::Start { .. })).unwrap() else {
+        let Event::Start { name, attrs, .. } = events
+            .iter()
+            .find(|e| matches!(e, Event::Start { .. }))
+            .unwrap()
+        else {
             unreachable!()
         };
         assert_eq!(name, "manifest");
-        assert!(attrs.iter().any(|a| a.name == "package" && matches!(a.value, Value::Str(_))));
-        assert!(attrs.iter().any(|a| a.name == "versionCode" && a.res_id == Some(0x0101021b)));
+        assert!(attrs
+            .iter()
+            .any(|a| a.name == "package" && matches!(a.value, Value::Str(_))));
+        assert!(attrs
+            .iter()
+            .any(|a| a.name == "versionCode" && a.res_id == Some(0x0101021b)));
     }
 
     #[test]
@@ -413,15 +458,27 @@ mod tests {
             events
                 .into_iter()
                 .map(|e| match e {
-                    Event::Start { line, ns, name, mut attrs } => {
-                        attrs.sort_by_key(|a| (a.res_id.is_none(), a.res_id.unwrap_or(0), a.name.clone()));
+                    Event::Start {
+                        line,
+                        ns,
+                        name,
+                        mut attrs,
+                    } => {
+                        attrs.sort_by_key(|a| {
+                            (a.res_id.is_none(), a.res_id.unwrap_or(0), a.name.clone())
+                        });
                         // Encoding fills in the raw text of string values.
                         for a in &mut attrs {
                             if let (None, Value::Str(s)) = (&a.raw, &a.value) {
                                 a.raw = Some(s.clone());
                             }
                         }
-                        Event::Start { line, ns, name, attrs }
+                        Event::Start {
+                            line,
+                            ns,
+                            name,
+                            attrs,
+                        }
                     }
                     other => other,
                 })
@@ -433,22 +490,48 @@ mod tests {
     #[test]
     fn resource_id_names_lead_the_pool_in_map_order() {
         let events = vec![
-            Event::StartNs { line: 1, prefix: Some("android".into()), uri: "http://schemas.android.com/apk/res/android".into() },
+            Event::StartNs {
+                line: 1,
+                prefix: Some("android".into()),
+                uri: "http://schemas.android.com/apk/res/android".into(),
+            },
             Event::Start {
                 line: 1,
                 ns: None,
                 name: "x".into(),
                 attrs: vec![
-                    Attr { ns: None, name: "plain".into(), res_id: None, raw: None, value: Value::Str("v".into()) },
-                    Attr { ns: Some("http://schemas.android.com/apk/res/android".into()), name: "label".into(), res_id: Some(0x01010001), raw: None, value: Value::Str("L".into()) },
+                    Attr {
+                        ns: None,
+                        name: "plain".into(),
+                        res_id: None,
+                        raw: None,
+                        value: Value::Str("v".into()),
+                    },
+                    Attr {
+                        ns: Some("http://schemas.android.com/apk/res/android".into()),
+                        name: "label".into(),
+                        res_id: Some(0x01010001),
+                        raw: None,
+                        value: Value::Str("L".into()),
+                    },
                 ],
             },
-            Event::End { line: 1, ns: None, name: "x".into() },
-            Event::EndNs { line: 1, prefix: Some("android".into()), uri: "http://schemas.android.com/apk/res/android".into() },
+            Event::End {
+                line: 1,
+                ns: None,
+                name: "x".into(),
+            },
+            Event::EndNs {
+                line: 1,
+                prefix: Some("android".into()),
+                uri: "http://schemas.android.com/apk/res/android".into(),
+            },
         ];
         let bytes = encode(&events);
         let decoded = decode(&bytes).unwrap();
-        let Event::Start { attrs, .. } = &decoded[1] else { unreachable!() };
+        let Event::Start { attrs, .. } = &decoded[1] else {
+            unreachable!()
+        };
         assert_eq!(attrs[0].name, "label", "resource-ID attributes sort first");
         assert_eq!(attrs[0].res_id, Some(0x01010001));
         assert_eq!(attrs[1].res_id, None);
