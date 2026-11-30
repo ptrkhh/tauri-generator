@@ -40,7 +40,10 @@ jobs:
           # The workspace lockfile keeps the template on the same pins.
           cp ../../Cargo.lock .
           node icon.mjs
-          npx -y @tauri-apps/cli@2.11.4 android init --ci
+          # The CLI comes from package-lock.json: init records how it was
+          # run, and Gradle's rustBuild task calls it back as `npm run tauri`.
+          npm ci
+          npm run tauri -- android init --ci
           gradle=gen/android/app/build.gradle.kts
           sed -i 's/applicationId = "dev.webwrap.runtime"/applicationId = "app.webwrap.template"/' "$gradle"
           grep -n 'applicationId\|namespace' "$gradle"
@@ -53,7 +56,7 @@ jobs:
         env:
           # 16 KB pages for Android 15+ devices, whatever the NDK's default.
           RUSTFLAGS: -C link-arg=-Wl,-z,max-page-size=16384
-        run: npx -y @tauri-apps/cli@2.11.4 android build --apk --ci --target aarch64 x86_64
+        run: npm run tauri -- android build --apk --ci --target aarch64 x86_64
 
       - name: Inspect the template
         run: |
