@@ -66,6 +66,7 @@ echo "== G2: specs the runtime must refuse"
 adb install out/c.apk
 adb shell am start -W -n "$PKG_C/dev.webwrap.runtime.MainActivity"
 logged "spec-invalid its configuration is invalid" "C (http launchUrl) refused (gate 14)"
+logged "loaded https://tauri.localhost/index.html#This%20app%20cannot%20start" "C shows the failure on its page"
 adb install out/d.apk
 adb shell am start -W -n "$PKG_D/dev.webwrap.runtime.MainActivity"
 logged "spec-invalid this app is $PKG_D, but its configuration belongs to $PKG_A" "D (A's spec, another package) refused"
