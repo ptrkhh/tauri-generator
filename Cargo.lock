@@ -4476,8 +4476,10 @@ version = "0.1.0"
 dependencies = [
  "editpe",
  "image",
+ "serde",
  "serde_json",
  "url",
+ "webwrap-apk",
  "webwrap-spec",
 ]
 

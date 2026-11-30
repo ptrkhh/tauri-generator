@@ -25,6 +25,9 @@ pub enum PackError {
     },
     /// A staged app did not read back as written.
     Verify { path: PathBuf, reason: String },
+    /// The signing key was restored, so this app's installed Android version
+    /// is unknown until its APK or the user says what it is.
+    UnverifiedFloor { app_id: String },
     /// The first app was published but the second was not.
     PartialPublish {
         updated: PathBuf,
@@ -61,6 +64,12 @@ impl fmt::Display for PackError {
             Self::Verify { path, reason } => {
                 write!(f, "{} did not verify after writing: {reason}", path.display())
             }
+            Self::UnverifiedFloor { app_id } => write!(
+                f,
+                "the Android signing key was restored, so the installed version of app {app_id} \
+                 is unknown; give the version shown in Android's App info, or put this app's \
+                 latest APK in the output folder"
+            ),
             Self::PartialPublish {
                 updated,
                 failed,
