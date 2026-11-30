@@ -1,0 +1,9 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "WebWrap Template",
+  "version": "0.1.0",
+  "identifier": "dev.webwrap.runtime",
+  "build": { "frontendDist": "ui" },
+  "app": { "windows": [{ "title": "WebWrap Template" }] },
+  "bundle": { "active": true, "icon": ["icons/icon.png"] }
+}

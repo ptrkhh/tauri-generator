@@ -4413,6 +4413,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "webwrap-apk"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "image",
+ "ring",
+ "webwrap-spec",
+]
+
+[[package]]
 name = "webwrap-bridge"
 version = "0.1.0"
 dependencies = [
