@@ -1,6 +1,6 @@
 # WebWrap handover
 
-Updated 2026-11-24. The spikes and sub-projects A-D are finished; E and F are implemented and await their PC checks (T-V, W-Y); phase 2 is next. A fresh Codex/Claude session should start here:
+Updated 2026-11-30. The spikes and sub-projects A-D are finished; E and F are implemented and await their PC checks (T-V, W-Y). Phase 2 has started: G1, the Android template-rewrite spike, is done with a **go**, and G2 is next. A fresh Codex/Claude session should start here:
 
 - Work on `main` in the repository root. The `spike/photopea-windows-writeback` branch and its `.worktrees/photopea-windows-writeback` linked worktree were merged and removed; do not look for them.
 - Current code HEAD: check `git log -1 --format=%H` rather than trusting a hash recorded here, which goes stale as soon as the next commit lands.
@@ -60,6 +60,7 @@ The follow-on work was brainstormed on 2026-09-16. The Windows track is split in
 | D | File bridge and adapters | D1 runtime plumbing; D2 `vscode.dev`; D3 Photopea; D4 generic sites | 6, 7, 8, save half of 4 and 5 | **done**: D1 (6, 7, 8), D2 (save half of 5), D3 (save half of 4), D4 (generic sites), each reviewed and verified in CI, live sites included |
 | E | Association registration | HKCU registration, "Open with", first-launch offer | double-click half of 4 and 5 | **implemented**, verified in CI (registry round trip, stored command); gates close on the PC checks T-V |
 | F | Generator UI and discovery | Tauri shell, discovery chain and gallery, association editor | 1 | **implemented**, verified in CI on both architectures; PC checks W-Y queued |
+| G | Android APK (phase 2) | G1 spike; G2 runtime; G3 generator output; G4 files | 1 (APK half), 2, 3, 9, 10, Android half of 4 | **G1 done** (go), verified in CI with an emulator; G2-G4 to plan |
 
 ### Sub-project B, done 2026-11-20
 
@@ -206,6 +207,21 @@ Spec: [`docs/superpowers/specs/2026-11-25-generator-ui-design.md`](docs/superpow
 - **For future dialog automation:** `pickInDialog` drives the folder picker's "Folder:" box, which is control **1152**, a plain `Edit`, not 1148.
 - **Gate 1:** F completes its Windows side for a person. Gate 1 as a whole still needs the phase-2 APK.
 
+### Sub-project G1, done 2026-11-30
+
+Spec: [`docs/superpowers/specs/2026-11-29-android-apk-design.md`](docs/superpowers/specs/2026-11-29-android-apk-design.md). Plan: [`docs/superpowers/plans/2026-11-29-android-apk.md`](docs/superpowers/plans/2026-11-29-android-apk.md). Verdict: [`docs/spikes/2026-11-29-android-template-rewrite.md`](docs/spikes/2026-11-29-android-template-rewrite.md). Branch `feat/android-spike`.
+
+- **The template.** `android/template` is a minimal Tauri app, built by `.github/workflows/android.yml` (job `template`). Its namespace is `dev.webwrap.runtime`, and its application ID is the placeholder `app.webwrap.template`. It is built for arm64 and x86_64, and is 21.1 MB.
+  - The pinned Tauri CLI runs through `npm ci` and `npm run tauri`, not `npx`. Gradle calls the CLI back the way `android init` saw it started.
+  - The placeholder appears only in the manifest and as `resources.arsc`'s package name, never in dex.
+- **`crates/webwrap-apk`** (plain Rust, tested on Linux) does the rewrite and signing:
+  - `axml` and `arsc` edit the compiled manifest and the table's package name. The release build shortens resource paths, so `arsc` finds the 15 launcher PNGs by name.
+  - `zip` aligns stored entries for `zipalign -P 16 4`.
+  - `rewrite()` and `sign()` sign with v2, ECDSA P-256 via `ring`, and a hand-made certificate.
+  - **`Key::save` stores the certificate with the PKCS#8 key.** Android compares signer certificates byte for byte, and ECDSA signatures are randomised, so the certificate must never be remade.
+- **CI job `spike`** runs the unit tests against the real template (`WEBWRAP_APK_TEMPLATE`), then `webwrap-apk-spike`. It checks the four APKs with apksigner, zipalign, aapt2, readelf and a placeholder scan. Then an API 35 x86_64 emulator checks the side-by-side install, launch, in-place update, downgrade refusal and different-key refusal (`e2e/android-emulator.sh`). All pass.
+- **Pushing workflow changes:** `gh`'s OAuth token lacks the `workflow` scope, so push over SSH (`git push git@github.com:ptrkhh/tauri-generator.git <branch>`).
+
 ## Immediate next step: the PC run, then phase 2
 
 **The hands-on PC run queued in `docs/windows-runs/NEXT.md`:**
@@ -217,7 +233,7 @@ Spec: [`docs/superpowers/specs/2026-11-25-generator-ui-design.md`](docs/superpow
 
 **Phase 2**, each needing its own spec with the user:
 
-- Android APK generation: gates 1 (APK half), 2, 9 and 10;
+- Android APK generation (sub-project G, spec approved): G1 is done with a go. Plan G2-G4 next, in the G plan, starting from the verdict's "What G2 starts from";
 - custom DNS over HTTPS: gates 12 and 13, and the generator's DNS field;
 - code signing.
 
