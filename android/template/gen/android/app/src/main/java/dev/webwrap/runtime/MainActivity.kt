@@ -61,15 +61,29 @@ fun openInBrowser(activity: android.app.Activity, url: Uri) {
 class PopupsToBrowser(private val wry: WebChromeClient, private val activity: android.app.Activity) :
   WebChromeClient() {
   override fun onCreateWindow(view: WebView, isDialog: Boolean, isUserGesture: Boolean, resultMsg: Message): Boolean {
-    // The pop-up's first URL arrives in a throwaway WebView.
+    // As on Windows (D1), only a pop-up the user asked for may open anything.
+    if (!isUserGesture) {
+      Log.i("webwrap", "popup-no-gesture")
+      return false
+    }
+    // The pop-up's first URL arrives in a throwaway WebView, destroyed once
+    // that URL is known or after 10 s (window.open() with no URL).
     val probe = WebView(view.context)
+    var done = false
+    val finish = Runnable {
+      if (!done) {
+        done = true
+        probe.destroy()
+      }
+    }
     probe.webViewClient = object : WebViewClient() {
       override fun shouldOverrideUrlLoading(v: WebView, request: WebResourceRequest): Boolean {
-        openInBrowser(activity, request.url)
-        v.destroy()
+        if (!done) openInBrowser(activity, request.url)
+        v.post(finish)
         return true
       }
     }
+    view.postDelayed(finish, 10_000)
     (resultMsg.obj as WebView.WebViewTransport).webView = probe
     resultMsg.sendToTarget()
     return true

@@ -38,6 +38,8 @@ refused() { # <expected error> <apk>
   echo "ok: $2 refused with $1"
 }
 
+adb logcat -c # only this run's lines may satisfy `logged`
+
 echo "== gate 2: two apps side by side"
 adb install out/a.apk
 adb install out/b.apk
@@ -72,14 +74,20 @@ log=$(adb logcat -d -s webwrap | tr -d '\r')
 if grep -q "loaded http://" <<<"$log"; then echo "FAIL: an http page loaded"; exit 1; fi
 echo "ok: no http page loaded"
 
-echo "== gate 2: separate users and data folders"
+echo "== gate 2: each app keeps its WebView data in its own sandbox"
+# Android isolates by application ID: different IDs give different users and
+# data folders. This shows the two apps really got different sandboxes and
+# that each WebView's data lives in its own.
 adb root >/dev/null
 adb wait-for-device
 sleep 2
 uid_a=$(adb shell stat -c %u "/data/data/$PKG_A" | tr -d '\r')
 uid_b=$(adb shell stat -c %u "/data/data/$PKG_B" | tr -d '\r')
-adb shell ls -d "/data/data/$PKG_A/app_webview" "/data/data/$PKG_B/app_webview"
 [ -n "$uid_a" ] && [ "$uid_a" != "$uid_b" ] || { echo "FAIL: A and B share uid $uid_a"; exit 1; }
+dirs=$(adb shell ls -d "/data/data/$PKG_A/app_webview" "/data/data/$PKG_B/app_webview" 2>&1 | tr -d '\r')
+for pkg in "$PKG_A" "$PKG_B"; do
+  grep -qx "/data/data/$pkg/app_webview" <<<"$dirs" || { echo "FAIL: no app_webview for $pkg: $dirs"; exit 1; }
+done
 echo "ok: A runs as uid $uid_a, B as uid $uid_b, each with its own app_webview"
 
 echo "== gate 3: a higher version updates in place"
