@@ -4,13 +4,14 @@
 
 pub mod arsc;
 pub mod axml;
+pub mod icon;
 pub mod sign;
 pub mod zip;
 
 use std::io::Cursor;
 
 use axml::{Attr, Event, Value};
-use image::{imageops::FilterType, ImageFormat};
+use image::ImageFormat;
 pub use sign::{sign, Key};
 pub use webwrap_spec::Assoc;
 
@@ -89,15 +90,14 @@ pub fn rewrite(template: &[u8], edit: &Edit) -> Result<Vec<u8>, String> {
             spec = true;
         } else if e.name == "resources.arsc" {
             e.put(&table);
-        } else if icons.contains(&e.name) {
-            // ponytail: plain resize to the template's size; G3 adds the
-            // round mask and the adaptive safe zone.
+        } else if let Some((_, kind)) = icons.iter().find(|(file, _)| *file == e.name) {
+            // Each at the template's own size, so resources.arsc still fits.
             let (w, h) = image::load_from_memory(&e.content()?)
                 .map_err(|err| format!("{}: {err}", e.name))?
                 .to_rgba8()
                 .dimensions();
             let mut png = Vec::new();
-            image::imageops::resize(&icon, w, h, FilterType::Lanczos3)
+            icon::render(&icon, kind, w, h)
                 .write_to(&mut Cursor::new(&mut png), ImageFormat::Png)
                 .map_err(|err| err.to_string())?;
             e.put(&png);
@@ -410,7 +410,7 @@ mod tests {
         assert_eq!(arsc::package_name(&table).unwrap(), edit.application_id);
         let icons = arsc::launcher_icons(&table).unwrap();
         assert!(!icons.is_empty());
-        for name in &icons {
+        for (name, _) in &icons {
             let old = before
                 .iter()
                 .find(|e| &e.name == name)
