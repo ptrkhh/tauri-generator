@@ -1,5 +1,6 @@
 //! The generation pipeline: validate everything, specialize both
-//! architectures in memory, stage and verify both, then publish both.
+//! architectures and rewrite the APK in memory, stage and verify them all,
+//! then publish them all.
 
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
@@ -8,8 +9,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde_json::Value;
 
+use webwrap_apk::{Edit, Key};
+use webwrap_spec::{android_application_id, MAX_SPEC_BYTES};
+
 use crate::spec::APP_VERSION;
-use crate::{build_spec, check_icon, inspect, specialize_raw, AppInput, Arch, PackError};
+use crate::{
+    build_spec, check_icon, inspect, specialize_raw, AndroidState, AppInput, Arch, PackError,
+};
 
 /// An existing file larger than this is not a generated app, so it is never
 /// read whole to find out.
@@ -61,19 +67,45 @@ pub struct Generated {
     pub app_id: String,
     pub slug: String,
     pub outputs: Vec<Output>,
+    pub apk: Option<ApkOutput>,
 }
 
-/// Generate `<slug>-x64.exe` and `<slug>-arm64.exe` in `out_dir`.
+/// The Android half of a generation (G3): the template APK, the
+/// generator's signing key, and the state its version codes come from.
+pub struct Android<'a> {
+    pub template: &'a [u8],
+    pub key: &'a Key,
+    pub state: &'a mut AndroidState,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ApkOutput {
+    pub path: PathBuf,
+    pub replaced: Replaced,
+    pub version_code: u32,
+}
+
+/// Generate `<slug>-x64.exe` and `<slug>-arm64.exe` (with `exes`) and
+/// `<slug>.apk` (with `android`) in `out_dir`.
 ///
 /// On any error before publishing, the folder is left exactly as it was.
+/// An APK's version code is reserved before it is signed, so a failed
+/// generation may leave a gap in the codes, never a reuse.
 pub fn generate(
     input: &AppInput,
     icon_png: &[u8],
     out_dir: &Path,
-    templates: Templates,
+    exes: Option<Templates>,
+    android: Option<Android>,
 ) -> Result<Generated, PackError> {
     let (spec, spec_bytes) = build_spec(input)?;
     check_icon(icon_png)?;
+    if exes.is_none() && android.is_none() {
+        return Err(PackError::Input {
+            field: "outputs",
+            reason: "nothing to generate".into(),
+        });
+    }
     if !out_dir.is_dir() {
         return Err(PackError::Input {
             field: "output folder",
@@ -81,43 +113,109 @@ pub fn generate(
         });
     }
     let mut outputs: Vec<Output> = Vec::new();
-    for arch in Arch::ALL {
-        let path = out_dir.join(format!("{}-{}.exe", spec.slug, arch.suffix()));
-        let replaced = existing(&path, &spec.app_id)?;
-        outputs.push(Output {
-            arch,
-            path,
-            replaced,
-        });
+    if exes.is_some() {
+        for arch in Arch::ALL {
+            let path = out_dir.join(format!("{}-{}.exe", spec.slug, arch.suffix()));
+            let replaced = existing(&path, &spec.app_id, exe_spec)?;
+            outputs.push(Output {
+                arch,
+                path,
+                replaced,
+            });
+        }
+    }
+    let apk_path = out_dir.join(format!("{}.apk", spec.slug));
+    if android.is_some() {
+        existing(&apk_path, &spec.app_id, apk_spec)?;
     }
 
     let mut apps = Vec::new();
-    for arch in Arch::ALL {
-        let template = templates.get(arch);
-        let unusable = |reason: String| PackError::Template { arch, reason };
-        let report = inspect(template).map_err(|error| unusable(error.to_string()))?;
-        if report.arch != Some(arch) {
-            return Err(unusable(format!(
-                "it is not an {} executable",
-                arch.suffix()
-            )));
+    if let Some(templates) = &exes {
+        for arch in Arch::ALL {
+            let template = templates.get(arch);
+            let unusable = |reason: String| PackError::Template { arch, reason };
+            let report = inspect(template).map_err(|error| unusable(error.to_string()))?;
+            if report.arch != Some(arch) {
+                return Err(unusable(format!(
+                    "it is not an {} executable",
+                    arch.suffix()
+                )));
+            }
+            if report.spec.is_some() {
+                return Err(unusable("it is already specialized".into()));
+            }
+            apps.push(specialize_raw(
+                template,
+                &spec_bytes,
+                icon_png,
+                &spec.display_name,
+                APP_VERSION,
+            )?);
         }
-        if report.spec.is_some() {
-            return Err(unusable("it is already specialized".into()));
-        }
-        apps.push(specialize_raw(
-            template,
-            &spec_bytes,
-            icon_png,
-            &spec.display_name,
-            APP_VERSION,
-        )?);
+    }
+
+    let application_id = android_application_id(&spec.app_id);
+    let mut apk = None;
+    if let Some(android) = android {
+        // Durably, before signing (gate 10).
+        let version_code = android.state.reserve(&spec.app_id)?;
+        let edit = Edit {
+            application_id: application_id.clone(),
+            label: spec.display_name.clone(),
+            version_code,
+            // The code itself, so Android's App info shows the number a
+            // restore may need (AndroidState::verify_floor).
+            version_name: version_code.to_string(),
+            associations: spec.file_associations.clone(),
+            icon_png: icon_png.to_vec(),
+            spec_json: spec_bytes.clone(),
+        };
+        let signed = webwrap_apk::rewrite(android.template, &edit)
+            .and_then(|unsigned| webwrap_apk::sign(&unsigned, android.key))
+            .map_err(PackError::ApkTemplate)?;
+        apk = Some((signed, version_code, android.key.certificate().to_vec()));
     }
 
     let mut staged = Staged(Vec::new());
+    let mut exe_paths = Vec::new();
     for (output, app) in outputs.iter().zip(&apps) {
         let path = stage(out_dir, app, &mut staged.0)?;
         verify(&path, output, &spec_bytes, &spec.display_name)?;
+        exe_paths.push(path);
+    }
+    let mut apk_staged = None;
+    if let Some((bytes, version_code, certificate)) = &apk {
+        let path = stage(out_dir, bytes, &mut staged.0)?;
+        let fail = |reason: String| PackError::Verify {
+            path: apk_path.clone(),
+            reason,
+        };
+        let report = fs::read(&path)
+            .map_err(|error| fail(error.to_string()))
+            .and_then(|bytes| webwrap_apk::inspect(&bytes).map_err(fail))?;
+        let checks = [
+            (
+                report.package == application_id,
+                "its application ID differs",
+            ),
+            (
+                report.version_code == *version_code,
+                "its version code differs",
+            ),
+            (
+                report.label.as_deref() == Some(spec.display_name.as_str()),
+                "its label differs",
+            ),
+            (report.spec == spec_bytes, "its specification differs"),
+            (
+                &report.certificate == certificate,
+                "it is signed by another key",
+            ),
+        ];
+        if let Some((_, reason)) = checks.iter().find(|(ok, _)| !ok) {
+            return Err(fail((*reason).into()));
+        }
+        apk_staged = Some(path);
     }
 
     // Check again: specializing and verifying leave time for a file to
@@ -127,18 +225,31 @@ pub fn generate(
     // (MoveFileExW without MOVEFILE_REPLACE_EXISTING, renameat2 NOREPLACE),
     // which std lacks. Upgrade if other programs write into output folders.
     for output in &mut outputs {
-        output.replaced = existing(&output.path, &spec.app_id)?;
+        output.replaced = existing(&output.path, &spec.app_id, exe_spec)?;
     }
-    for (index, (output, path)) in outputs.iter().zip(&staged.0).enumerate() {
-        fs::rename(path, &output.path).map_err(|error| match index {
+    let apk_replaced = match apk_staged {
+        Some(_) => Some(existing(&apk_path, &spec.app_id, apk_spec)?),
+        None => None,
+    };
+    let mut targets: Vec<(&PathBuf, &Path)> = exe_paths
+        .iter()
+        .zip(&outputs)
+        .map(|(staged, output)| (staged, output.path.as_path()))
+        .collect();
+    if let Some(staged) = &apk_staged {
+        targets.push((staged, &apk_path));
+    }
+    let first = targets[0].1.to_path_buf();
+    for (index, (staged, target)) in targets.iter().enumerate() {
+        fs::rename(staged, target).map_err(|error| match index {
             0 => PackError::Io {
-                path: output.path.clone(),
+                path: target.to_path_buf(),
                 action: "replace",
                 error,
             },
             _ => PackError::PartialPublish {
-                updated: outputs[0].path.clone(),
-                failed: output.path.clone(),
+                updated: first.clone(),
+                failed: target.to_path_buf(),
                 error,
             },
         })?;
@@ -148,12 +259,50 @@ pub fn generate(
         app_id: spec.app_id,
         slug: spec.slug,
         outputs,
+        apk: apk
+            .zip(apk_replaced)
+            .map(|((_, version_code, _), replaced)| ApkOutput {
+                path: apk_path,
+                replaced,
+                version_code,
+            }),
     })
+}
+
+/// The embedded specification of a Windows app.
+fn exe_spec(bytes: &[u8]) -> Option<Vec<u8>> {
+    inspect(bytes).ok()?.spec
+}
+
+/// The specification asset of an APK.
+fn apk_spec(bytes: &[u8]) -> Option<Vec<u8>> {
+    webwrap_apk::zip::read(bytes)
+        .ok()?
+        .into_iter()
+        .find(|e| e.name == "assets/webwrap-spec.json")?
+        .content_up_to(MAX_SPEC_BYTES)
+        .ok()
+}
+
+/// The version code of the APK at `path`, if it is this app signed by this
+/// key: a verified floor after a restore (`AndroidState::verify_floor`).
+pub fn apk_floor(path: &Path, key: &Key, app_id: &str) -> Option<u32> {
+    let metadata = fs::symlink_metadata(path).ok()?;
+    if !metadata.is_file() || metadata.len() > MAX_APP_BYTES {
+        return None;
+    }
+    let report = webwrap_apk::inspect(&fs::read(path).ok()?).ok()?;
+    (report.certificate == key.certificate() && report.package == android_application_id(app_id))
+        .then_some(report.version_code)
 }
 
 /// Classify what is at an output path. Only a generated app, one that
 /// carries an embedded specification, may be replaced.
-fn existing(path: &Path, app_id: &str) -> Result<Replaced, PackError> {
+fn existing(
+    path: &Path,
+    app_id: &str,
+    spec_of: fn(&[u8]) -> Option<Vec<u8>>,
+) -> Result<Replaced, PackError> {
     let io_error = |error| PackError::Io {
         path: path.to_path_buf(),
         action: "check",
@@ -169,7 +318,7 @@ fn existing(path: &Path, app_id: &str) -> Result<Replaced, PackError> {
         return Err(PackError::Foreign(path.to_path_buf()));
     }
     let bytes = fs::read(path).map_err(io_error)?;
-    let Some(spec) = inspect(&bytes).ok().and_then(|report| report.spec) else {
+    let Some(spec) = spec_of(&bytes) else {
         return Err(PackError::Foreign(path.to_path_buf()));
     };
     // Windows refuses to replace a read-only file, which would otherwise

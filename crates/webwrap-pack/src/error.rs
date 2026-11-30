@@ -11,6 +11,8 @@ pub enum PackError {
     Pe(String),
     /// An embedded or supplied runtime template is unusable.
     Template { arch: Arch, reason: String },
+    /// The embedded Android template is unusable, or signing failed.
+    ApkTemplate(String),
     /// A file at the output path that the generator did not make.
     Foreign(PathBuf),
     Io {
@@ -43,6 +45,9 @@ impl fmt::Display for PackError {
             Self::Pe(reason) => write!(f, "not a usable Windows executable: {reason}"),
             Self::Template { arch, reason } => {
                 write!(f, "the {} runtime template is unusable: {reason}", arch.suffix())
+            }
+            Self::ApkTemplate(reason) => {
+                write!(f, "the Android template is unusable: {reason}")
             }
             Self::Foreign(path) => write!(
                 f,

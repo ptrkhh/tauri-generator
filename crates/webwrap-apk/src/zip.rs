@@ -31,17 +31,32 @@ pub struct Entry {
 impl Entry {
     /// The uncompressed content.
     pub fn content(&self) -> Result<Vec<u8>, String> {
-        match self.method {
-            STORED => Ok(self.data.clone()),
+        self.content_up_to(usize::MAX)
+    }
+
+    /// The uncompressed content, refused past `max` bytes, so a file from
+    /// an output folder cannot inflate without bound.
+    pub fn content_up_to(&self, max: usize) -> Result<Vec<u8>, String> {
+        let too_big = || format!("{} is over {max} bytes", self.name);
+        if self.size as usize > max {
+            return Err(too_big());
+        }
+        let out = match self.method {
+            STORED => self.data.clone(),
             DEFLATED => {
-                let mut out = Vec::with_capacity(self.size as usize);
+                let mut out = Vec::new();
                 flate2::read::DeflateDecoder::new(&self.data[..])
+                    .take((max as u64).saturating_add(1))
                     .read_to_end(&mut out)
                     .map_err(|e| format!("{}: {e}", self.name))?;
-                Ok(out)
+                out
             }
-            other => Err(format!("{}: unsupported zip method {other}", self.name)),
+            other => return Err(format!("{}: unsupported zip method {other}", self.name)),
+        };
+        if out.len() > max {
+            return Err(too_big());
         }
+        Ok(out)
     }
 
     /// Replace the content, keeping the entry's compression.

@@ -226,6 +226,125 @@ pub fn sign(apk: &[u8], key: &Key) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
+/// Length-prefixed fields, read without panicking: `verify` reads APKs
+/// found in output folders, which may be anything.
+struct Fields<'a>(&'a [u8]);
+
+impl<'a> Fields<'a> {
+    fn u32(&mut self) -> Result<u32, String> {
+        let v = u32_at(self.0, 0)?;
+        self.0 = &self.0[4..];
+        Ok(v)
+    }
+    fn take(&mut self) -> Result<&'a [u8], String> {
+        let n = self.u32()? as usize;
+        let item = self.0.get(..n).ok_or("a v2 field is cut short")?;
+        self.0 = &self.0[n..];
+        Ok(item)
+    }
+    /// A length-prefixed sequence of length-prefixed items.
+    fn seq(&mut self) -> Result<Vec<&'a [u8]>, String> {
+        let mut inner = Fields(self.take()?);
+        let mut items = Vec::new();
+        while !inner.0.is_empty() {
+            items.push(inner.take()?);
+        }
+        Ok(items)
+    }
+}
+
+/// (algorithm, bytes) from a record of u32 algorithm and a length-prefixed value.
+fn record(item: &[u8]) -> Result<(u32, &[u8]), String> {
+    let mut f = Fields(item);
+    Ok((f.u32()?, f.take()?))
+}
+
+/// Verify an APK's v2 signature as made by `sign`: one signer, ECDSA
+/// P-256 with SHA-256, a content digest that matches, and a certificate
+/// carrying the signer's key. Returns that certificate.
+pub fn verify(apk: &[u8]) -> Result<Vec<u8>, String> {
+    let end = zip::end_record(apk)?;
+    let central = u32_at(apk, end + 16)? as usize;
+    if central > end || central < 32 || &apk[central - 16..central] != MAGIC {
+        return Err("the APK has no v2 signature".into());
+    }
+    let u64_at = |at: usize| -> Result<usize, String> {
+        let b = apk.get(at..at + 8).ok_or("signing block cut short")?;
+        usize::try_from(u64::from_le_bytes(b.try_into().expect("8 bytes")))
+            .map_err(|_| "signing block too large".to_string())
+    };
+    // The size counts the pairs, the size field at the end, and the magic.
+    let size = u64_at(central - 24)?;
+    if size < 24 {
+        return Err("signing block size is wrong".into());
+    }
+    let block_at = central
+        .checked_sub(size)
+        .and_then(|n| n.checked_sub(8))
+        .ok_or("signing block size is wrong")?;
+    if u64_at(block_at)? != size {
+        return Err("signing block sizes disagree".into());
+    }
+    let mut pairs = &apk[block_at + 8..central - 24];
+    let mut v2 = None;
+    while !pairs.is_empty() {
+        let n = pairs
+            .get(..8)
+            .map(|b| u64::from_le_bytes(b.try_into().expect("8 bytes")) as usize)
+            .ok_or("signing block pair cut short")?;
+        let pair = pairs
+            .get(8..8usize.saturating_add(n))
+            .filter(|p| p.len() >= 4)
+            .ok_or("signing block pair cut short")?;
+        if u32_at(pair, 0)? == V2_BLOCK_ID {
+            v2 = Some(&pair[4..]);
+        }
+        pairs = &pairs[8 + n..];
+    }
+    let signers = Fields(v2.ok_or("the APK has no v2 signature")?).seq()?;
+    let [signer] = signers[..] else {
+        return Err(format!("the APK has {} v2 signers, not one", signers.len()));
+    };
+    let mut signer = Fields(signer);
+    let signed_data = signer.take()?;
+    let signatures = signer.seq()?;
+    let public_key = signer.take()?;
+
+    let mut data = Fields(signed_data);
+    let digests = data.seq()?;
+    let certs = data.seq()?;
+    let digest = digests
+        .iter()
+        .map(|d| record(d))
+        .find(|r| matches!(r, Ok((ECDSA_WITH_SHA256, _))))
+        .ok_or("no ECDSA SHA-256 digest")??
+        .1;
+    let signature = signatures
+        .iter()
+        .map(|s| record(s))
+        .find(|r| matches!(r, Ok((ECDSA_WITH_SHA256, _))))
+        .ok_or("no ECDSA SHA-256 signature")??
+        .1;
+    let point = public_key
+        .strip_prefix(&SPKI_P256[..])
+        .filter(|p| p.len() == 65)
+        .ok_or("not a P-256 key")?;
+    ring::signature::UnparsedPublicKey::new(&ring::signature::ECDSA_P256_SHA256_ASN1, point)
+        .verify(signed_data, signature)
+        .map_err(|_| "the v2 signature does not verify")?;
+
+    let mut record_copy = apk[end..].to_vec();
+    record_copy[16..20].copy_from_slice(&(block_at as u32).to_le_bytes());
+    if content_digest([&apk[..block_at], &apk[central..end], &record_copy]) != digest {
+        return Err("the APK's contents do not match its v2 digest".into());
+    }
+    let cert = certs.first().ok_or("no signer certificate")?;
+    if !cert.windows(public_key.len()).any(|w| w == public_key) {
+        return Err("the signer certificate does not carry the signing key".into());
+    }
+    Ok(cert.to_vec())
+}
+
 /// What a v2 signature says, read back the way a verifier reads it.
 #[cfg(test)]
 pub(crate) struct V2 {
@@ -370,6 +489,15 @@ mod tests {
             .verify(tbs, &bits[3..])
             .unwrap();
         assert!(sign(&apk, &key).is_err(), "signing twice is refused");
+        assert_eq!(verify(&apk).unwrap(), key.certificate());
+        let mut tampered = apk.clone();
+        tampered[40] ^= 1; // inside the entry's data
+        assert!(verify(&tampered).is_err());
+        assert!(verify(&unsigned).is_err());
+        assert!(verify(AOSP_SIGNED).is_err(), "RSA signers are not ours");
+        for cut in [0, 30, apk.len() / 2, apk.len() - 1] {
+            let _ = verify(&apk[..cut]); // never panics
+        }
     }
 
     #[test]

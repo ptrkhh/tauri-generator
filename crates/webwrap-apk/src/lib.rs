@@ -112,6 +112,63 @@ pub fn rewrite(template: &[u8], edit: &Edit) -> Result<Vec<u8>, String> {
     zip::write(&entries)
 }
 
+/// What an APK says about itself, read back.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Inspection {
+    pub package: String,
+    pub version_code: u32,
+    /// The application's label, when it is a literal string.
+    pub label: Option<String>,
+    /// `assets/webwrap-spec.json`.
+    pub spec: Vec<u8>,
+    /// The v2 signer's certificate, verified.
+    pub certificate: Vec<u8>,
+}
+
+/// Read an APK back, its v2 signature verified first. Safe on any bytes:
+/// the generator reads APKs it finds in output folders.
+pub fn inspect(apk: &[u8]) -> Result<Inspection, String> {
+    let certificate = sign::verify(apk)?;
+    let entries = zip::read(apk)?;
+    let get = |name: &str, max: usize| {
+        entries
+            .iter()
+            .find(|e| e.name == name)
+            .ok_or_else(|| format!("the APK has no {name}"))?
+            .content_up_to(max)
+    };
+    let events = axml::decode(&get(MANIFEST, 1 << 20)?)?;
+    let value = |tag: &str, res_id: Option<u32>, name: &str| {
+        events.iter().find_map(|e| match e {
+            Event::Start { name: n, attrs, .. } if n == tag => attrs
+                .iter()
+                .find(|a| a.res_id == res_id && a.name == name)
+                .map(|a| a.value.clone()),
+            _ => None,
+        })
+    };
+    let Some(Value::Str(package)) = value("manifest", None, "package") else {
+        return Err("the manifest has no package".into());
+    };
+    let Some(Value::Typed {
+        data: version_code, ..
+    }) = value("manifest", Some(VERSION_CODE), "versionCode")
+    else {
+        return Err("the manifest has no version code".into());
+    };
+    let label = match value("application", Some(LABEL), "label") {
+        Some(Value::Str(label)) => Some(label),
+        _ => None,
+    };
+    Ok(Inspection {
+        package,
+        version_code,
+        label,
+        spec: get(SPEC, webwrap_spec::MAX_SPEC_BYTES)?,
+        certificate,
+    })
+}
+
 fn android(name: &str, res_id: u32, value: Value) -> Attr {
     Attr {
         ns: Some(ANDROID.into()),
@@ -439,6 +496,12 @@ mod tests {
                 [200, 30, 30, 255]
             );
         }
+        let report = inspect(&apk).unwrap();
+        assert_eq!(report.package, edit.application_id);
+        assert_eq!(report.version_code, 7);
+        assert_eq!(report.label.as_deref(), Some("Photopea"));
+        assert_eq!(report.spec, b"{}");
+        assert_eq!(report.certificate, key.certificate());
         let v2 = sign::read_v2(&apk);
         assert_eq!(v2.digests[0].1, sign::recompute_digest(&apk, v2.block_at));
         eprintln!(

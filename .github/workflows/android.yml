@@ -105,12 +105,14 @@ jobs:
       - name: Toolchain
         run: echo "BUILD_TOOLS=$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)" >> "$GITHUB_ENV"
 
-      - name: Unit tests, the real template included
+      - name: Unit tests, the real template included (webwrap-apk, pack's APK half)
         env:
           WEBWRAP_APK_TEMPLATE: ${{ github.workspace }}/template.apk
         run: |
           cargo clippy -p webwrap-apk --all-targets -- -D warnings
           cargo test -p webwrap-apk -- --nocapture
+          # The APK half of pack (G3); its other tests need the Windows templates.
+          cargo test -p webwrap-pack --test generate_apk --test android_state -- --nocapture
 
       - name: Rewrite and sign
         run: |

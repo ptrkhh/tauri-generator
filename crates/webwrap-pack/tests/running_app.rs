@@ -28,7 +28,14 @@ fn regenerating_over_a_running_app() {
         file_associations: vec![],
     };
     let dir = temp_dir("running");
-    generate(&input, &png(64, [229, 57, 53, 255]), &dir, templates).unwrap();
+    generate(
+        &input,
+        &png(64, [229, 57, 53, 255]),
+        &dir,
+        Some(templates),
+        None,
+    )
+    .unwrap();
 
     let native = if cfg!(target_arch = "aarch64") {
         Arch::Arm64
@@ -44,7 +51,13 @@ fn regenerating_over_a_running_app() {
     );
 
     let before = common::snapshot(&dir);
-    let result = generate(&input, &png(64, [30, 136, 229, 255]), &dir, templates);
+    let result = generate(
+        &input,
+        &png(64, [30, 136, 229, 255]),
+        &dir,
+        Some(templates),
+        None,
+    );
     let still_running = app.try_wait().unwrap().is_none();
     let after = common::snapshot(&dir);
     let _ = app.kill();

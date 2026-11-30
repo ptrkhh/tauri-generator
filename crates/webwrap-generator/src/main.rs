@@ -102,9 +102,14 @@ async fn generate(request: Request) -> Result<Vec<Written>, String> {
             x64: TEMPLATE_X64,
             arm64: TEMPLATE_ARM64,
         };
-        let generated =
-            webwrap_pack::generate(&input, &request.icon_png, &request.out_dir, templates)
-                .map_err(|error| error.to_string())?;
+        let generated = webwrap_pack::generate(
+            &input,
+            &request.icon_png,
+            &request.out_dir,
+            Some(templates),
+            None,
+        )
+        .map_err(|error| error.to_string())?;
         Ok(generated
             .outputs
             .into_iter()

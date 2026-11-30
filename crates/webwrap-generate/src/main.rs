@@ -155,7 +155,7 @@ fn run_generate(args: GenerateArgs) -> Value {
         x64: &x64,
         arm64: &arm64,
     };
-    match generate(&args.input, &icon, &args.out, templates) {
+    match generate(&args.input, &icon, &args.out, Some(templates), None) {
         Ok(generated) => json!({
             "appId": generated.app_id,
             "slug": generated.slug,

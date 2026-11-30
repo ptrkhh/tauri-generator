@@ -10,6 +10,8 @@ pub mod spec;
 
 pub use android::{AndroidState, Floor, MAX_VERSION_CODE};
 pub use error::PackError;
-pub use generate::{generate, Generated, Output, Replaced, Templates};
+pub use generate::{
+    apk_floor, generate, Android, ApkOutput, Generated, Output, Replaced, Templates,
+};
 pub use pe::{inspect, machine_of, specialize_raw, Arch, Inspection};
 pub use spec::{build_spec, check_icon, derive_slug, AppInput};
