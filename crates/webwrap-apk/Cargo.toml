@@ -1,0 +1,12 @@
+[package]
+name = "webwrap-apk"
+version = "0.1.0"
+edition = "2021"
+
+# Android APKs from the CI-built template (sub-project G): the manifest
+# editor, the zip rewrite, and the v2 signer. No Windows code, so its tests
+# run on Linux.
+
+[dependencies]
+flate2 = "=1.1.10"
+ring = "=0.17.14"
