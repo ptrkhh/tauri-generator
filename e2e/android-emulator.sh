@@ -6,7 +6,12 @@ set -euo pipefail
 
 trap 'echo "::group::logcat"; adb logcat -d | tail -300; echo "::endgroup::"' ERR
 
-dump() { adb shell dumpsys package "$1" | tr -d '\r'; }
+# The whole dump first: grep -m1 on the pipe would SIGPIPE dumpsys under pipefail.
+field() { # <package> <pattern>
+  local dump
+  dump=$(adb shell dumpsys package "$1" | tr -d '\r')
+  grep -m1 "$2" <<<"$dump"
+}
 
 refused() { # <expected error> <apk>
   local out
@@ -36,10 +41,10 @@ for pkg in "$PKG_A" "$PKG_B"; do
 done
 
 echo "== gate 3: a higher version updates in place"
-first=$(dump "$PKG_A" | grep -m1 firstInstallTime)
+first=$(field "$PKG_A" firstInstallTime)
 adb install -r out/a2.apk
-dump "$PKG_A" | grep -m1 'versionCode=2 ' || { echo "FAIL: $PKG_A is not at version 2"; exit 1; }
-[ "$(dump "$PKG_A" | grep -m1 firstInstallTime)" = "$first" ] || { echo "FAIL: the update reinstalled"; exit 1; }
+field "$PKG_A" 'versionCode=2 ' || { echo "FAIL: $PKG_A is not at version 2"; exit 1; }
+[ "$(field "$PKG_A" firstInstallTime)" = "$first" ] || { echo "FAIL: the update reinstalled"; exit 1; }
 echo "ok: updated, $first kept"
 
 echo "== refusals"
