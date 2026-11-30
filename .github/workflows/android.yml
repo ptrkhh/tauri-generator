@@ -115,7 +115,7 @@ jobs:
       - name: Rewrite and sign
         run: |
           set -o pipefail
-          cargo run --release -p webwrap-apk --bin webwrap-apk-spike -- template.apk out | tee -a "$GITHUB_ENV"
+          cargo run --release -p webwrap-apk --example spike -- template.apk out | tee -a "$GITHUB_ENV"
           ls -l template.apk out
 
       - name: Static checks
@@ -143,8 +143,8 @@ jobs:
             done
             echo "::endgroup::"
             case $apk in
-              a|a2|a-otherkey) check "package: name='$PKG_A'" "$badging" "$f"; check "label='Photopea'" "$badging" "$f" ;;
-              b) check "package: name='$PKG_B'" "$badging" "$f"; check "label='VS Code'" "$badging" "$f" ;;
+              a|a2|a-otherkey) check "package: name='$PKG_A'" "$badging" "$f"; check "label='Example A'" "$badging" "$f" ;;
+              b) check "package: name='$PKG_B'" "$badging" "$f"; check "label='Example B'" "$badging" "$f" ;;
             esac
           done
           check "versionCode='2'" "$("$BUILD_TOOLS/aapt2" dump badging out/a2.apk)" a2

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# G1 emulator checks (docs/superpowers/plans/2026-11-29-android-apk.md), run
-# by the android workflow inside android-emulator-runner. Needs PKG_A and
-# PKG_B from webwrap-apk-spike, and its APKs in out/.
+# G1 and G2 emulator checks (docs/superpowers/plans/2026-11-29-android-apk.md), run
+# by the android workflow inside android-emulator-runner. Needs PKG_A,
+# PKG_B, PKG_C and PKG_D from webwrap-apk's spike example, and its APKs in out/.
 set -euo pipefail
 
 # logcat on any failure, explicit exits included.
@@ -12,6 +12,19 @@ field() { # <package> <pattern>
   local dump
   dump=$(adb shell dumpsys package "$1" | tr -d '\r')
   grep -m1 "$2" <<<"$dump"
+}
+
+# Wait up to 60 s for a `webwrap:` logcat line matching an ERE.
+logged() { # <pattern> <what>
+  local log
+  for _ in $(seq 60); do
+    log=$(adb logcat -d -s webwrap | tr -d '\r')
+    if grep -qE "$1" <<<"$log"; then echo "ok: $2"; return; fi
+    sleep 1
+  done
+  echo "FAIL: $2"
+  tail -20 <<<"$log"
+  exit 1
 }
 
 refused() { # <expected error> <apk>
@@ -41,6 +54,34 @@ for pkg in "$PKG_A" "$PKG_B"; do
   echo "ok: $pkg running as pid $pid"
 done
 
+echo "== G2: each app reads its own spec and opens its own site"
+logged "spec-ok ${PKG_A#app.webwrap.a}" "A accepted its spec"
+logged "loaded https://example.com/" "A loaded https://example.com/"
+logged "spec-ok ${PKG_B#app.webwrap.a}" "B accepted its spec"
+logged "loaded https://example.org/" "B loaded https://example.org/"
+
+echo "== G2: specs the runtime must refuse"
+adb install out/c.apk
+adb shell am start -W -n "$PKG_C/dev.webwrap.runtime.MainActivity"
+logged "spec-invalid its configuration is invalid" "C (http launchUrl) refused (gate 14)"
+adb install out/d.apk
+adb shell am start -W -n "$PKG_D/dev.webwrap.runtime.MainActivity"
+logged "spec-invalid this app is $PKG_D, but its configuration belongs to $PKG_A" "D (A's spec, another package) refused"
+sleep 5
+log=$(adb logcat -d -s webwrap | tr -d '\r')
+if grep -q "loaded http://" <<<"$log"; then echo "FAIL: an http page loaded"; exit 1; fi
+echo "ok: no http page loaded"
+
+echo "== gate 2: separate users and data folders"
+adb root >/dev/null
+adb wait-for-device
+sleep 2
+uid_a=$(adb shell stat -c %u "/data/data/$PKG_A" | tr -d '\r')
+uid_b=$(adb shell stat -c %u "/data/data/$PKG_B" | tr -d '\r')
+adb shell ls -d "/data/data/$PKG_A/app_webview" "/data/data/$PKG_B/app_webview"
+[ -n "$uid_a" ] && [ "$uid_a" != "$uid_b" ] || { echo "FAIL: A and B share uid $uid_a"; exit 1; }
+echo "ok: A runs as uid $uid_a, B as uid $uid_b, each with its own app_webview"
+
 echo "== gate 3: a higher version updates in place"
 first=$(field "$PKG_A" firstInstallTime)
 adb install -r out/a2.apk
@@ -54,15 +95,3 @@ refused INSTALL_FAILED_UPDATE_INCOMPATIBLE out/a-otherkey.apk
 
 echo "all emulator checks passed"
 
-# TEMPORARY (G2 step 1): measure pop-ups from the bundled test page. Not a gate.
-echo "== pop-up measurement"
-adb logcat -c
-size=$(adb shell wm size | tr -d '\r' | awk '{print $NF}')
-w=${size%x*}; h=${size#*x}
-adb shell am start -W -n "$PKG_B/dev.webwrap.runtime.MainActivity"; sleep 3
-adb shell input tap $((w / 2)) $((h / 4)); sleep 4
-adb shell am start -W -n "$PKG_B/dev.webwrap.runtime.MainActivity"; sleep 3
-adb shell input tap $((w / 2)) $((h * 3 / 4)); sleep 4
-adb shell am start -W -n "$PKG_B/dev.webwrap.runtime.MainActivity"; sleep 2
-echo "-- webwrap lines"; adb logcat -d -s webwrap | tr -d '\r' || true
-echo "-- VIEW starts"; adb logcat -d | tr -d '\r' | grep -E 'START u0 .*act=android.intent.action.VIEW' | cut -c1-300 || true

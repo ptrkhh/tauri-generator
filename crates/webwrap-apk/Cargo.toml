@@ -12,3 +12,8 @@ flate2 = "=1.1.10"
 image = { version = "=0.25.10", default-features = false, features = ["png"] }
 ring = "=0.17.14"
 webwrap-spec = { path = "../webwrap-spec" }
+
+[dev-dependencies]
+# The spike example builds real specs with the generator's own build_spec.
+# A dev-dependency, because webwrap-pack will depend on this crate (G3).
+webwrap-pack = { path = "../webwrap-pack" }
