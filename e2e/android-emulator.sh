@@ -53,3 +53,16 @@ refused INSTALL_FAILED_VERSION_DOWNGRADE out/a.apk
 refused INSTALL_FAILED_UPDATE_INCOMPATIBLE out/a-otherkey.apk
 
 echo "all emulator checks passed"
+
+# TEMPORARY (G2 step 1): measure pop-ups from the bundled test page. Not a gate.
+echo "== pop-up measurement"
+adb logcat -c
+size=$(adb shell wm size | tr -d '\r' | awk '{print $NF}')
+w=${size%x*}; h=${size#*x}
+adb shell am start -W -n "$PKG_B/dev.webwrap.runtime.MainActivity"; sleep 3
+adb shell input tap $((w / 2)) $((h / 4)); sleep 4
+adb shell am start -W -n "$PKG_B/dev.webwrap.runtime.MainActivity"; sleep 3
+adb shell input tap $((w / 2)) $((h * 3 / 4)); sleep 4
+adb shell am start -W -n "$PKG_B/dev.webwrap.runtime.MainActivity"; sleep 2
+adb logcat -d | grep -E 'webwrap|ActivityTaskManager: START|Chromium|chrome' | tail -40 || true
+adb exec-out screencap -p > popup.png || true
