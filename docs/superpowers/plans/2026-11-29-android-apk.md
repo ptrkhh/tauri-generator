@@ -131,6 +131,14 @@ Starts from the G1 verdict ([`../../spikes/2026-11-29-android-template-rewrite.m
 
 ## G3 Generator output: branch `feat/android-generator`
 
+**Done 2026-12-01.** Evidence: [`../../evidence/2026-12-01-android-generator.md`](../../evidence/2026-12-01-android-generator.md). It differs from the plan below in five ways:
+
+- **one state file** (key and version codes) instead of two, so a restore is one rename;
+- **after a restore, apps the backup never listed wait too**, because the backup may be stale;
+- **`generate` takes `Option<Templates>` and `Option<Android>`**, which made APK-only generation possible on Linux;
+- **the CLI stores its key unsealed;**
+- **the phone checks joined the Windows run queue** as Z1-Z6, instead of `docs/phone-runs/`: the generator runs on the PC anyway.
+
 Gates 1 (APK half), 3, 9 and 10.
 
 ### Decisions made here

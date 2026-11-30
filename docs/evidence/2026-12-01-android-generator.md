@@ -52,14 +52,20 @@ Gates 1-3 and 10 still have phone checks, Z1-Z6 in `docs/windows-runs/NEXT.md`.
 | `generate_apk` (2 tests, the real template): one `example.apk`, version 1, the right package, label and signer; regenerating gives version 2 (`sameApp`); another site with the same name gives `otherApp`; a foreign `example.apk` is refused, untouched, and no code is spent; after a restore the APK waits, writing nothing, until `apk_floor` (3, only for this app and this key) verifies the floor, then gives 4 | Linux; Windows x64 and ARM64 (run 46482475973) | pass |
 | `webwrap-apk` (13 tests): icons (round corners transparent, foreground only inside the safe zone), `verify` (accepts its own, refuses tampering, unsigned and RSA, never panics on truncations), `inspect` on the real template | Linux, android workflow | pass |
 | Emulator: the CLI's `a.apk` and `b.apk` install side by side, run, and load their sites; its `a2.apk` updates in place to version 2; the spike example's other-key and downgrade APKs are refused | android workflow, run 46482475698 | pass |
-| The generator window's e2e: `localhost.apk: created (Android version 1)` with the two exe files; `inspect` gives the label, version 1 and the package `app.webwrap.a<appId>`; regenerating gives `updated` three times and version 2 | windows workflow, both runners | RESULT_WINDOW |
-| The page (stubbed): the APK line with its version; after a restore, the prompt, and a second `generate` with `installedVersion` 41 in the same folder, without asking for a folder again; Back up and Restore call their commands, and a declined Restore does not | windows workflow | RESULT_PAGE |
+| The generator window's e2e: `localhost.apk: created (Android version 1)` with the two exe files; `inspect` gives the label, version 1 and the package `app.webwrap.a<appId>`; regenerating gives `updated` three times and version 2 | windows workflow, run 46484043458, both runners | pass |
+| The page (stubbed): the APK line with its version; after a restore, the prompt, and a second `generate` with `installedVersion` 41 in the same folder, without asking for a folder again; Back up and Restore call their commands, and a declined Restore does not | windows workflow, run 46484043458, both runners | pass |
 
-## 3. Sizes
+## 3. Facts measured
+
+- **A start race in the runtime (G2's code):** on one emulator run, C's error page never appeared. Its navigation had been sent while the bundled page's first load was still running. A and B also logged `blocked https://tauri.localhost/`, that first load landing after the site was marked open. The runtime now starts reading the spec only when the bundled page first finishes loading.
+- **Logcat's ring buffer** lost the runtime's lines on one run, under Google services' chatter. The script now sets `adb logcat -G 16M` before clearing.
+- **`ring` 0.17.14 builds natively on `windows-11-arm`**, so the signer needs no fallback (`aws-lc-rs` was the plan B).
+
+## 4. Sizes
 
 `tauri_generator-arm64.exe` is 29,274,624 bytes and `tauri_generator-x64.exe` 31,265,280 (run 46482475973). They carry both exe templates (7.5 and 8.9 MB) and the 21.1 MB template APK, stored raw. Compressing the embedded template can wait until someone minds the size.
 
-## 4. Review
+## 5. Review
 
 An independent review of the branch found 3 bugs, 6 risks and 2 questions. All but one question were fixed before merging:
 
@@ -73,7 +79,7 @@ An independent review of the branch found 3 bugs, 6 risks and 2 questions. All b
 - **CI checks that could not fail:** the chrome-client drift check with empty lists, a missing template APK on Windows, and more than one built APK. Each now fails.
 - **The question left as is:** a missing `state.json` makes a new key silently. That is the first run. On a reinstalled PC, the backup is the remedy, and the window says so beside the buttons.
 
-## 5. Phone checks
+## 6. Phone checks
 
 Queued in `docs/windows-runs/NEXT.md` as Z1-Z6:
 
