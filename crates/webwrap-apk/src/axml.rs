@@ -93,7 +93,8 @@ pub(crate) fn decode_pool(chunk: &[u8]) -> Result<Vec<String>, String> {
     let flags = u32_at(chunk, 16)?;
     let start = u32_at(chunk, 20)? as usize;
     let utf8 = flags & UTF8_FLAG != 0;
-    let mut out = Vec::with_capacity(count);
+    // The count is untrusted: each string needs at least a 4-byte offset.
+    let mut out = Vec::with_capacity(count.min(chunk.len() / 4));
     for i in 0..count {
         let mut at = start + u32_at(chunk, header + 4 * i)? as usize;
         if utf8 {
@@ -187,7 +188,7 @@ pub fn decode(bytes: &[u8]) -> Result<Vec<Event>, String> {
                 let attr_start = u16_at(chunk, ext + 8)? as usize;
                 let attr_size = u16_at(chunk, ext + 10)? as usize;
                 let count = u16_at(chunk, ext + 12)? as usize;
-                let mut attrs = Vec::with_capacity(count);
+                let mut attrs = Vec::with_capacity(count.min(chunk.len() / 20));
                 for k in 0..count {
                     let a = ext + attr_start + k * attr_size;
                     let name_index = u32_at(chunk, a + 4)?;

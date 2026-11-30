@@ -1,4 +1,4 @@
-# Next Windows run: E's Open with and double-click checks, F's generator, and the rest of D1-D4's
+# Next Windows run: E's Open with and double-click checks, F's generator, the rest of D1-D4's, and G's Android checks on the phone
 
 Branch `main`. Plans:
 
@@ -7,7 +7,8 @@ Branch `main`. Plans:
 - `docs/superpowers/plans/2026-11-20-photopea-adapter.md` (D3, merged);
 - `docs/superpowers/plans/2026-11-21-generic-sites.md` (D4, merged);
 - `docs/superpowers/plans/2026-11-24-association-registration.md` (E, merged);
-- `docs/superpowers/plans/2026-11-26-generator-ui.md` (F, merged).
+- `docs/superpowers/plans/2026-11-26-generator-ui.md` (F, merged);
+- `docs/superpowers/plans/2026-11-29-android-apk.md` (G2 and G3).
 
 CI already drove all four end to end on x64 and ARM64, including live vscode.dev, live Photopea with a 150 MB PSD, and live Excalidraw. The 2026-11-21 run (`2026-11-21-results.md`) passed A-E, G-I and K, which are not repeated. This run does E's checks T-V first, then F's W-Y, then redoes F with the right link, retests J after its fix, and does L-S for the first time. CI already checked E's registry writes and the command they store; T-V check what only Explorer and a person can. It checks only what needs a person: windows coming to the front, message boxes, dragging with the mouse, the keyboard, and the Windows Open dialog. Nothing here needs a compiler.
 
@@ -136,6 +137,15 @@ These use the Documents folder from step 5. Make `scene.excalidraw` there, as UT
 
 Close every app afterwards. Delete the Documents folder from step 5.
 
+**G: Android, on my phone (G2 and G3).** The generator window now also writes `<slug>.apk`. I move each APK to the phone myself (USB, a cloud drive, or a message to myself); ask me which, and tell me exactly which file to move. On the phone, Android asks once to allow installing from that app (unknown sources): ask me to allow it, and to read out any Play Protect warning word for word.
+
+- **Z1. Generate and install.** In `tauri_generator-<arch>.exe`, generate `www.photopea.com` and `excalidraw.com` into a new folder `%TEMP%\webwrap-run-<timestamp>\android` (the folder picker). Expected: each result lists `<slug>.apk: created (Android version 1)` beside the two exe files. Ask me to install `photopea.apk` from the phone's file manager. Expected: it installs, its icon is Photopea's (rounded or circled by the launcher), and it opens Photopea.
+- **Z2. Side by side (gate 2).** Ask me to install `excalidraw.apk` too. Expected: both apps on the phone, each opening its own site.
+- **Z3. Regenerate updates (gate 3).** Generate `www.photopea.com` into the same folder again. Expected: `photopea.apk: updated (Android version 2)`. Ask me to install it over the old one. Expected: Android offers to update, not to uninstall; afterwards Settings › Apps › Photopea shows version 2 and anything I left open in it (a document) is still there.
+- **Z4. Isolated state (gate 2).** Generate `github.com` and `github.com/login` (two addresses, so two apps) into a new folder, and ask me to install both. Ask me to sign in to GitHub in one. Expected: the other still shows GitHub signed out.
+- **Z5. Pop-ups go to the browser.** In the Excalidraw app, ask me to open its menu and tap a link that opens in a new tab (such as GitHub or Discord). Expected: it opens in the phone's browser, not in the app.
+- **Z6. Back up, restore, and the version prompt (gate 10).** In the generator, ask me to press **Back up…** and save into the work folder, then **Restore…** with that file (answer **OK** to the question). Generate `excalidraw.com` into a new empty folder. Expected: the two exe files, and a prompt for the Android version instead of the APK. Ask me to read the version from Settings › Apps › Excalidraw on the phone and enter it. Expected: `excalidraw.apk: created (Android version <that + 1>)`, and it installs over the app as an update.
+
 ## 3. Extra results to record
 
 - The CI run id and URL you used.
@@ -149,3 +159,4 @@ Close every app afterwards. Delete the Documents folder from step 5.
 - For M and N, whether the keyboard shortcuts worked or the menu was needed.
 - For Q and R, any permission prompt, word for word.
 - For S, which box appeared.
+- For Z1-Z6: the phone's model and Android version, how the APKs reached it, any warning Android or Play Protect showed (word for word), and the versions App info showed.

@@ -94,6 +94,9 @@ pub fn read(zip: &[u8]) -> Result<Vec<Entry>, String> {
         return Err("zip64 is not supported".into());
     }
     let mut entries = Vec::with_capacity(count.into());
+    // Entries may not share data: a valid zip's data fits in the file once,
+    // and copying overlapping entries could take count times its size.
+    let mut copied = 0usize;
     for _ in 0..count {
         if u32_at(zip, at)? != CENTRAL {
             return Err(format!("bad central directory entry at {at}"));
@@ -113,6 +116,10 @@ pub fn read(zip: &[u8]) -> Result<Vec<Entry>, String> {
             + usize::from(u16_at(zip, local + 26)?)
             + usize::from(u16_at(zip, local + 28)?);
         let stored_len = u32_at(zip, at + 20)? as usize;
+        copied = copied.saturating_add(stored_len);
+        if copied > zip.len() {
+            return Err("zip entries overlap".into());
+        }
         entries.push(Entry {
             method: u16_at(zip, at + 10)?,
             flags: u16_at(zip, at + 8)?,

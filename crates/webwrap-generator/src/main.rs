@@ -110,6 +110,10 @@ struct Generated {
     needs_floor: bool,
 }
 
+/// Held while the Android state is read and written: `generate` runs off the
+/// main thread, the backup and restore commands on it.
+static STATE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// `<data>\android\state.json`: the signing key, sealed, and the version codes.
 fn state_path() -> Result<PathBuf, String> {
     Ok(data_dir()?.join("android").join("state.json"))
@@ -188,26 +192,24 @@ async fn generate(request: Request) -> Result<Generated, String> {
             file_associations: request.associations,
         };
         let (spec, _) = build_spec(&input).map_err(|error| error.to_string())?;
+        // One generation or key change at a time: a restore landing between
+        // this read and the reservation would otherwise be written over.
+        let _state_lock = STATE_LOCK
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
         let (mut state, key) = android_state()?;
-        // After a restore: the user's number, or else this app's latest APK
-        // in the chosen folder, verifies the floor.
-        if state
-            .floor(&spec.app_id)
-            .is_some_and(|floor| !floor.verified)
-        {
+        // After a restore: the user's number and this app's latest APK in
+        // the chosen folder each give a floor; the higher one counts.
+        if state.needs_floor(&spec.app_id) {
             let apk = request.out_dir.join(format!("{}.apk", spec.slug));
-            if let Some(code) = request
-                .installed_version
-                .or_else(|| apk_floor(&apk, &key, &spec.app_id))
-            {
+            let found = apk_floor(&apk, &key, &spec.app_id);
+            if let Some(code) = request.installed_version.max(found) {
                 state
                     .verify_floor(&spec.app_id, code)
                     .map_err(|error| error.to_string())?;
             }
         }
-        let needs_floor = state
-            .floor(&spec.app_id)
-            .is_some_and(|floor| !floor.verified);
+        let needs_floor = state.needs_floor(&spec.app_id);
         let templates = Templates {
             x64: TEMPLATE_X64,
             arm64: TEMPLATE_ARM64,
@@ -248,6 +250,9 @@ async fn generate(request: Request) -> Result<Generated, String> {
 #[tauri::command]
 fn backup_android_key(window: tauri::WebviewWindow) -> Result<Option<String>, String> {
     let owner = window.hwnd().map_err(|error| error.to_string())?;
+    let _state_lock = STATE_LOCK
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner());
     let (state, key) = android_state()?;
     let Some(path) = choose_file(owner, true).map_err(|error| error.message())? else {
         return Ok(None);
@@ -270,6 +275,9 @@ fn restore_android_key(window: tauri::WebviewWindow) -> Result<Option<String>, S
     std::fs::File::open(&path)
         .and_then(|file| file.take(MAX_BACKUP_BYTES).read_to_end(&mut backup))
         .map_err(|error| format!("could not read {path}: {error}"))?;
+    let _state_lock = STATE_LOCK
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner());
     AndroidState::restore(&state_path()?, &backup, |key| dpapi(key, true))
         .map_err(|error| error.to_string())?;
     Ok(Some(path))

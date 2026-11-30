@@ -58,7 +58,7 @@ jobs:
           wry=$(grep -oE 'override fun [A-Za-z]+' "$gen/generated/RustWebChromeClient.kt" | grep -vE 'onPermissionSelect|onActivityResult' | sort -u)
           ours=$(sed -n '/^class PopupsToBrowser/,$p' "$gen/MainActivity.kt" | grep -oE 'override fun [A-Za-z]+' | grep -vE 'onCreateWindow|shouldOverrideUrlLoading' | sort -u)
           echo "$wry"
-          if [ "$wry" != "$ours" ]; then
+          if [ -z "$wry" ] || [ "$wry" != "$ours" ]; then
             echo "FAIL: PopupsToBrowser must forward exactly what RustWebChromeClient overrides"
             diff <(echo "$wry") <(echo "$ours") || true
             exit 1
@@ -66,7 +66,10 @@ jobs:
 
       - name: Inspect the template
         run: |
-          apk=$(find android/template/gen/android/app/build/outputs/apk -name '*.apk' | head -1)
+          mapfile -t apks < <(find android/template/gen/android/app/build/outputs/apk -name '*.apk')
+          printf '%s\n' "${apks[@]}"
+          [ "${#apks[@]}" -eq 1 ] && [[ "${apks[0]}" == */universal/release/*-unsigned.apk ]] || { echo "FAIL: expected one universal release APK"; exit 1; }
+          apk=${apks[0]}
           echo "built: $apk"
           cp "$apk" template.apk
           ls -l template.apk

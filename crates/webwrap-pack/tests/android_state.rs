@@ -37,6 +37,17 @@ fn an_interrupted_build_never_reuses_its_code() {
 }
 
 #[test]
+fn no_temporary_files_are_left() {
+    let (path, mut state) = state();
+    state.reserve(A).unwrap();
+    let names: Vec<_> = std::fs::read_dir(path.parent().unwrap())
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    assert_eq!(names, ["state.json"]);
+}
+
+#[test]
 fn the_first_state_is_never_replaced() {
     let (path, _) = state();
     assert!(AndroidState::create(&path, b"another key".to_vec()).is_err());
@@ -71,7 +82,13 @@ fn a_restore_blocks_each_app_until_its_floor_is_verified() {
         restored.reserve(A),
         Err(PackError::UnverifiedFloor { .. })
     ));
-    // An app the backup never saw starts at 1, as the base design says.
+    // An app the backup never saw may have been built after it: it waits too.
+    assert!(matches!(
+        restored.reserve(B),
+        Err(PackError::UnverifiedFloor { .. })
+    ));
+    assert!(restored.needs_floor(B));
+    restored.verify_floor(B, 0).unwrap(); // not installed anywhere
     assert_eq!(restored.reserve(B).unwrap(), 1);
 
     // The installed app turns out to be at 9 (built after the backup).
@@ -81,8 +98,16 @@ fn a_restore_blocks_each_app_until_its_floor_is_verified() {
     restored.verify_floor(A, 2).unwrap();
     assert_eq!(restored.reserve(A).unwrap(), 11);
 
-    // All of it is on disk.
+    // All of it is on disk, the restored flag included, and the state the
+    // restore replaced was kept beside it.
     let reopened = AndroidState::open(&path).unwrap().unwrap();
+    assert!(reopened.needs_floor("0000000000000000"));
+    let kept: Vec<_> = std::fs::read_dir(path.parent().unwrap())
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .filter(|name| name.starts_with("state.before-restore-"))
+        .collect();
+    assert_eq!(kept.len(), 1, "{kept:?}");
     assert_eq!(
         reopened.floor(A),
         Some(Floor {

@@ -51,7 +51,10 @@ jobs:
           path: android-template
       - name: Point the generators and pack's APK tests at the template APK
         shell: pwsh
-        run: '"WEBWRAP_TEMPLATE_APK=$PWD\android-template\template.apk" >> $env:GITHUB_ENV'
+        run: |
+          $apk = "$PWD\android-template\template.apk"
+          if (-not (Test-Path $apk)) { throw "the template APK did not download to $apk" }
+          "WEBWRAP_TEMPLATE_APK=$apk" >> $env:GITHUB_ENV
       - run: cargo test -p webwrap-spec -p webwrap-bridge -p webwrap-discover
       # The generator embeds both architectures' runtime, so every runner
       # builds both release templates; the packaging tests use them too.

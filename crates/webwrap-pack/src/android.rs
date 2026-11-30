@@ -4,14 +4,16 @@
 //! Both live in one file, so every change, a restore included, is a single
 //! atomic rename. Codes are reserved durably before signing and never
 //! reused, so an interrupted build leaves a harmless gap (gate 10). A
-//! restore marks every identity's floor unverified, and reserving for one
-//! then waits until its floor is verified from its APK or from the user
-//! (base design, "Signing-key lifecycle").
+//! backup may be stale, so after a restore every app's floor is unverified,
+//! apps the backup never saw included, and reserving for one waits until
+//! its floor is verified from its APK or from the user (base design,
+//! "Signing-key lifecycle").
 
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::{Deserialize, Serialize};
 use webwrap_apk::Key;
@@ -37,6 +39,10 @@ struct StateFile {
     /// Hex of the key as the caller stores it (the generator seals it).
     key: String,
     versions: BTreeMap<String, Floor>,
+    /// From a backup: an app it does not list may still have been built
+    /// after it, so that app's floor is unverified too.
+    #[serde(default)]
+    restored: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -53,6 +59,7 @@ pub struct AndroidState {
     /// The stored key, as the caller sealed it.
     pub sealed_key: Vec<u8>,
     versions: BTreeMap<String, Floor>,
+    restored: bool,
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -77,9 +84,11 @@ fn damaged(path: &Path, reason: impl ToString) -> PackError {
     }
 }
 
-/// Write via a synced temporary file and a rename, so the file is always
-/// either the old state or the new one.
-fn write_durably(path: &Path, bytes: &[u8]) -> Result<(), PackError> {
+/// Write through a synced temporary file of its own, so the file is always
+/// either the old state or the new one. Without `replace`, an existing file
+/// is never replaced: a hard link, not a rename, puts the new one in place.
+fn write_durably(path: &Path, bytes: &[u8], replace: bool) -> Result<(), PackError> {
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
     let io_error = |action| {
         move |error| PackError::Io {
             path: path.to_path_buf(),
@@ -90,16 +99,26 @@ fn write_durably(path: &Path, bytes: &[u8]) -> Result<(), PackError> {
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir).map_err(io_error("create the folder of"))?;
     }
-    let temp = path.with_extension("tmp");
-    let mut file = fs::File::create(&temp).map_err(io_error("write"))?;
-    file.write_all(bytes)
-        .and_then(|()| file.sync_all())
-        .map_err(io_error("write"))?;
-    drop(file);
-    // ponytail: the folder itself is not synced (std has no portable way on
-    // Windows); NTFS journals the rename. Add FlushFileBuffers on the
-    // directory handle if a crash ever loses one.
-    fs::rename(&temp, path).map_err(io_error("replace"))
+    let temp = path.with_extension(format!(
+        "{}-{}.tmp",
+        std::process::id(),
+        COUNTER.fetch_add(1, Ordering::Relaxed)
+    ));
+    let result = fs::File::create(&temp)
+        .and_then(|mut file| file.write_all(bytes).and_then(|()| file.sync_all()))
+        .map_err(io_error("write"))
+        .and_then(|()| {
+            // ponytail: the folder itself is not synced (std has no portable
+            // way on Windows); NTFS journals the rename. Add FlushFileBuffers
+            // on the directory handle if a crash ever loses one.
+            if replace {
+                fs::rename(&temp, path).map_err(io_error("replace"))
+            } else {
+                fs::hard_link(&temp, path).map_err(io_error("create"))
+            }
+        });
+    let _ = fs::remove_file(&temp);
+    result
 }
 
 impl AndroidState {
@@ -122,52 +141,64 @@ impl AndroidState {
             path: path.to_path_buf(),
             sealed_key,
             versions: file.versions,
+            restored: file.restored,
         }))
     }
 
-    /// The first state, holding a new key. Never replaces an existing one:
-    /// losing the key would make every installed app impossible to update.
+    /// The first state, holding a new key. Never replaces an existing one,
+    /// not even one another process writes at the same moment: losing the
+    /// key would make every installed app impossible to update.
     pub fn create(path: &Path, sealed_key: Vec<u8>) -> Result<AndroidState, PackError> {
-        if path.exists() {
-            return Err(damaged(path, "a signing key already exists"));
-        }
         let state = AndroidState {
             path: path.to_path_buf(),
             sealed_key,
             versions: BTreeMap::new(),
+            restored: false,
         };
-        state.save()?;
+        write_durably(path, &state.to_bytes(), false).map_err(|error| match error {
+            PackError::Io { error, .. } if error.kind() == io::ErrorKind::AlreadyExists => {
+                damaged(path, "a signing key already exists")
+            }
+            other => other,
+        })?;
         Ok(state)
     }
 
-    fn save(&self) -> Result<(), PackError> {
+    fn to_bytes(&self) -> Vec<u8> {
         let file = StateFile {
             key: hex(&self.sealed_key),
             versions: self.versions.clone(),
+            restored: self.restored,
         };
-        write_durably(
-            &self.path,
-            &serde_json::to_vec_pretty(&file).expect("serializes"),
-        )
+        serde_json::to_vec_pretty(&file).expect("serializes")
+    }
+
+    fn save(&self) -> Result<(), PackError> {
+        write_durably(&self.path, &self.to_bytes(), true)
     }
 
     pub fn floor(&self, app_id: &str) -> Option<Floor> {
         self.versions.get(app_id).copied()
     }
 
+    /// Whether the app's installed version must be verified before its next
+    /// APK: its floor came from a backup, or a backup never listed it.
+    pub fn needs_floor(&self, app_id: &str) -> bool {
+        match self.floor(app_id) {
+            Some(floor) => !floor.verified,
+            None => self.restored,
+        }
+    }
+
     /// Reserve the app's next version code, durably, before it is used.
     pub fn reserve(&mut self, app_id: &str) -> Result<u32, PackError> {
-        let floor = self.floor(app_id).unwrap_or(Floor {
-            last: 0,
-            verified: true,
-        });
-        if !floor.verified {
+        if self.needs_floor(app_id) {
             return Err(PackError::UnverifiedFloor {
                 app_id: app_id.into(),
             });
         }
-        let next = floor
-            .last
+        let last = self.floor(app_id).map_or(0, |floor| floor.last);
+        let next = last
             .checked_add(1)
             .filter(|&code| code <= MAX_VERSION_CODE)
             .ok_or_else(|| PackError::Input {
@@ -185,8 +216,9 @@ impl AndroidState {
         Ok(next)
     }
 
-    /// The installed app, or the latest APK, has `installed`: later codes
-    /// continue above it, and above anything reserved already.
+    /// The installed app, or the latest APK, has `installed` (0: none is
+    /// installed): later codes continue above it, and above anything
+    /// reserved already.
     pub fn verify_floor(&mut self, app_id: &str, installed: u32) -> Result<(), PackError> {
         if installed >= MAX_VERSION_CODE {
             return Err(PackError::Input {
@@ -217,8 +249,10 @@ impl AndroidState {
     }
 
     /// Replace the state at `path` with a backup, in one rename. Every
-    /// identity's floor becomes unverified: the backup may be stale.
-    /// `seal` turns the backup's key into what is stored.
+    /// app's floor becomes unverified, listed or not: the backup may be
+    /// stale. The replaced state is first kept beside it, as
+    /// `state.before-restore-<unix seconds>.json`, so a mistaken restore
+    /// loses no key. `seal` turns the backup's key into what is stored.
     pub fn restore(
         path: &Path,
         backup: &[u8],
@@ -243,7 +277,19 @@ impl AndroidState {
             path: path.to_path_buf(),
             sealed_key: seal(&key).map_err(bad)?,
             versions,
+            restored: true,
         };
+        if path.exists() {
+            let seconds = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_secs());
+            let kept = path.with_file_name(format!("state.before-restore-{seconds}.json"));
+            fs::copy(path, &kept).map_err(|error| PackError::Io {
+                path: kept,
+                action: "keep a copy of the current state as",
+                error,
+            })?;
+        }
         state.save()?;
         Ok(state)
     }
