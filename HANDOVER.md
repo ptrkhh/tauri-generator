@@ -219,7 +219,7 @@ Spec: [`docs/superpowers/specs/2026-11-29-android-apk-design.md`](docs/superpowe
   - `zip` aligns stored entries for `zipalign -P 16 4`.
   - `rewrite()` and `sign()` sign with v2, ECDSA P-256 via `ring`, and a hand-made certificate.
   - **`Key::save` stores the certificate with the PKCS#8 key.** Android compares signer certificates byte for byte, and ECDSA signatures are randomised, so the certificate must never be remade.
-- **CI job `spike`** runs the unit tests against the real template (`WEBWRAP_APK_TEMPLATE`), then `webwrap-apk-spike`. It checks the four APKs with apksigner, zipalign, aapt2, readelf and a placeholder scan. Then an API 35 x86_64 emulator checks the side-by-side install, launch, in-place update, downgrade refusal and different-key refusal (`e2e/android-emulator.sh`). All pass.
+- **CI job `spike`** runs the unit tests against the real template (`WEBWRAP_TEMPLATE_APK`), then `webwrap-apk-spike`. It checks the four APKs with apksigner, zipalign, aapt2, readelf and a placeholder scan. Then an API 35 x86_64 emulator checks the side-by-side install, launch, in-place update, downgrade refusal and different-key refusal (`e2e/android-emulator.sh`). All pass.
 - **Pushing workflow changes:** `gh`'s OAuth token lacks the `workflow` scope, so push over SSH (`git push git@github.com:ptrkhh/tauri-generator.git <branch>`).
 
 ### Sub-project G2, done 2026-12-01

@@ -9,6 +9,7 @@ fn main() {
     for (var, name) in [
         ("WEBWRAP_TEMPLATE_X64", "template-x64.exe"),
         ("WEBWRAP_TEMPLATE_ARM64", "template-arm64.exe"),
+        ("WEBWRAP_TEMPLATE_APK", "template.apk"),
     ] {
         println!("cargo:rerun-if-env-changed={var}");
         let bytes = match env::var_os(var) {

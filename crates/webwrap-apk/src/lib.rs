@@ -415,11 +415,11 @@ mod tests {
     }
 
     /// The real template, when CI (or a local run) points at it:
-    /// WEBWRAP_APK_TEMPLATE=path/to/template.apk cargo test -p webwrap-apk.
+    /// WEBWRAP_TEMPLATE_APK=path/to/template.apk cargo test -p webwrap-apk.
     #[test]
     fn rewrites_the_real_template() {
-        let Ok(path) = std::env::var("WEBWRAP_APK_TEMPLATE") else {
-            eprintln!("WEBWRAP_APK_TEMPLATE is not set; skipping the real template");
+        let Ok(path) = std::env::var("WEBWRAP_TEMPLATE_APK") else {
+            eprintln!("WEBWRAP_TEMPLATE_APK is not set; skipping the real template");
             return;
         };
         let template = std::fs::read(path).unwrap();

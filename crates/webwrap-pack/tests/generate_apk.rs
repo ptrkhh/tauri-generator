@@ -1,5 +1,5 @@
 //! `<slug>.apk` from the real template (G3): gates 1 (APK half), 3, 9, 10.
-//! Needs WEBWRAP_APK_TEMPLATE; skips without it (the android workflow sets
+//! Needs WEBWRAP_TEMPLATE_APK; skips without it (the android workflow sets
 //! it; the Windows runners have no template APK).
 
 mod common;
@@ -14,8 +14,8 @@ use webwrap_pack::{
 use webwrap_spec::{android_application_id, Adapter, Assoc};
 
 fn template() -> Option<Vec<u8>> {
-    let path = std::env::var_os("WEBWRAP_APK_TEMPLATE")?;
-    Some(std::fs::read(path).expect("WEBWRAP_APK_TEMPLATE is readable"))
+    let path = std::env::var_os("WEBWRAP_TEMPLATE_APK")?;
+    Some(std::fs::read(path).expect("WEBWRAP_TEMPLATE_APK is readable"))
 }
 
 fn input(url: &str, name: &str) -> AppInput {
@@ -80,7 +80,7 @@ fn report(path: &Path) -> webwrap_apk::Inspection {
 #[test]
 fn apks_are_single_files_that_update_and_never_touch_foreign_files() {
     let Some(template) = template() else {
-        eprintln!("WEBWRAP_APK_TEMPLATE is not set; skipping");
+        eprintln!("WEBWRAP_TEMPLATE_APK is not set; skipping");
         return;
     };
     let mut bench = Bench::new(template);
@@ -132,7 +132,7 @@ fn apks_are_single_files_that_update_and_never_touch_foreign_files() {
 #[test]
 fn after_a_restore_the_latest_apk_gives_the_floor() {
     let Some(template) = template() else {
-        eprintln!("WEBWRAP_APK_TEMPLATE is not set; skipping");
+        eprintln!("WEBWRAP_TEMPLATE_APK is not set; skipping");
         return;
     };
     let mut bench = Bench::new(template);

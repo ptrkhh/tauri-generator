@@ -3,21 +3,24 @@
 
 use std::fs;
 use std::io::Read;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
+use webwrap_apk::Key;
 use webwrap_pack::spec::MAX_ICON_BYTES;
-use webwrap_pack::{generate, inspect, AppInput, PackError, Templates};
+use webwrap_pack::{generate, inspect, Android, AndroidState, AppInput, PackError, Templates};
 use webwrap_spec::{Adapter, Assoc};
 
 const EMBEDDED_X64: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/template-x64.exe"));
 const EMBEDDED_ARM64: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/template-arm64.exe"));
+const EMBEDDED_APK: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/template.apk"));
 
 const USAGE: &str = "usage:
   webwrap-generate generate --url <website> --name <display name> --icon <png> --out <folder>
                             [--slug <slug>] [--adapter none|photopea|vscodeDev]
                             [--assoc <.ext> <mime type> <description>]...
                             [--template-x64 <exe> --template-arm64 <exe>]
+                            [--android <state.json> [--template-apk <apk>]] [--no-exe]
   webwrap-generate inspect --input <exe>";
 
 #[derive(Debug)]
@@ -26,11 +29,15 @@ struct GenerateArgs {
     icon: PathBuf,
     out: PathBuf,
     templates: Option<(PathBuf, PathBuf)>,
+    /// Also write `<slug>.apk`, with the key and version codes in this file.
+    android: Option<PathBuf>,
+    template_apk: Option<PathBuf>,
+    exes: bool,
 }
 
 #[derive(Debug)]
 enum Command {
-    Generate(GenerateArgs),
+    Generate(Box<GenerateArgs>),
     Inspect(PathBuf),
 }
 
@@ -40,9 +47,10 @@ fn parse_args(args: Vec<String>) -> Result<Command, String> {
     let mut flags: Vec<(String, Vec<String>)> = Vec::new();
     while let Some(flag) = args.next() {
         let count = match flag.as_str() {
+            "--no-exe" => 0,
             "--assoc" => 3,
             "--url" | "--name" | "--icon" | "--out" | "--slug" | "--adapter" | "--template-x64"
-            | "--template-arm64" | "--input" => 1,
+            | "--template-arm64" | "--input" | "--android" | "--template-apk" => 1,
             _ => return Err(format!("unknown argument: {flag}")),
         };
         if flag != "--assoc" && flags.iter().any(|(seen, _)| *seen == flag) {
@@ -61,7 +69,7 @@ fn parse_args(args: Vec<String>) -> Result<Command, String> {
         flags
             .iter()
             .find(|(flag, _)| flag == name)
-            .map(|(_, values)| values[0].clone())
+            .and_then(|(_, values)| values.first().cloned())
     };
     let require = |name: &str| take(name).ok_or_else(|| format!("missing {name}"));
     let allowed: &[&str] = match command.as_str() {
@@ -75,6 +83,9 @@ fn parse_args(args: Vec<String>) -> Result<Command, String> {
             "--assoc",
             "--template-x64",
             "--template-arm64",
+            "--android",
+            "--template-apk",
+            "--no-exe",
         ],
         "inspect" => &["--input"],
         other => return Err(format!("unknown subcommand: {other}")),
@@ -98,7 +109,7 @@ fn parse_args(args: Vec<String>) -> Result<Command, String> {
         (None, None) => None,
         _ => return Err("--template-x64 and --template-arm64 must be given together".into()),
     };
-    Ok(Command::Generate(GenerateArgs {
+    Ok(Command::Generate(Box::new(GenerateArgs {
         input: AppInput {
             url: require("--url")?,
             display_name: require("--name")?,
@@ -117,7 +128,10 @@ fn parse_args(args: Vec<String>) -> Result<Command, String> {
         icon: require("--icon")?.into(),
         out: require("--out")?.into(),
         templates,
-    }))
+        android: take("--android").map(Into::into),
+        template_apk: take("--template-apk").map(Into::into),
+        exes: !flags.iter().any(|(flag, _)| flag == "--no-exe"),
+    })))
 }
 
 fn exit(code: i32, message: impl std::fmt::Display) -> ! {
@@ -130,8 +144,36 @@ fn read(path: &PathBuf) -> Vec<u8> {
         .unwrap_or_else(|error| exit(1, format!("could not read {}: {error}", path.display())))
 }
 
+/// The APK's template, key and state. The CLI stores the key unsealed in
+/// the state file: it is a CI and development tool. The generator window
+/// seals it with DPAPI.
+fn android_parts(args: &GenerateArgs, state_path: &Path) -> (Vec<u8>, Key, AndroidState) {
+    let template = match &args.template_apk {
+        Some(path) => read(path),
+        None if EMBEDDED_APK.is_empty() => exit(
+            2,
+            "this generator was built without the Android template; pass --template-apk",
+        ),
+        None => EMBEDDED_APK.to_vec(),
+    };
+    let state = match AndroidState::open(state_path) {
+        Ok(Some(state)) => state,
+        Ok(None) => {
+            let key = Key::generate().unwrap_or_else(|error| exit(1, error));
+            AndroidState::create(state_path, key.save()).unwrap_or_else(|error| exit(1, error))
+        }
+        Err(error) => exit(1, error),
+    };
+    let key = Key::load(&state.sealed_key).unwrap_or_else(|error| exit(1, error));
+    (template, key, state)
+}
+
 fn run_generate(args: GenerateArgs) -> Value {
+    if !args.exes && args.android.is_none() {
+        exit(2, format!("--no-exe needs --android\n\n{USAGE}"));
+    }
     let (x64, arm64) = match &args.templates {
+        _ if !args.exes => (Vec::new(), Vec::new()),
         Some((x64, arm64)) => (read(x64), read(arm64)),
         None if EMBEDDED_X64.is_empty() || EMBEDDED_ARM64.is_empty() => exit(
             2,
@@ -140,6 +182,7 @@ fn run_generate(args: GenerateArgs) -> Value {
         ),
         None => (EMBEDDED_X64.to_vec(), EMBEDDED_ARM64.to_vec()),
     };
+    let mut android = args.android.as_ref().map(|path| android_parts(&args, path));
     // Read one byte past the limit, so check_icon rejects an oversized file
     // without the whole of it (or an endless device) landing in memory.
     let mut icon = Vec::new();
@@ -155,7 +198,13 @@ fn run_generate(args: GenerateArgs) -> Value {
         x64: &x64,
         arm64: &arm64,
     };
-    match generate(&args.input, &icon, &args.out, Some(templates), None) {
+    let android = android.as_mut().map(|(template, key, state)| Android {
+        template,
+        key,
+        state,
+    });
+    let exes = args.exes.then_some(templates);
+    match generate(&args.input, &icon, &args.out, exes, android) {
         Ok(generated) => json!({
             "appId": generated.app_id,
             "slug": generated.slug,
@@ -164,6 +213,11 @@ fn run_generate(args: GenerateArgs) -> Value {
                 "path": output.path,
                 "replaced": output.replaced.as_str(),
             })).collect::<Vec<_>>(),
+            "apk": generated.apk.map(|apk| json!({
+                "path": apk.path,
+                "replaced": apk.replaced.as_str(),
+                "versionCode": apk.version_code,
+            })),
         }),
         Err(error @ PackError::Input { .. }) => exit(2, error),
         Err(error) => exit(1, error),
@@ -198,7 +252,7 @@ fn main() {
         .and_then(parse_args)
         .unwrap_or_else(|error| exit(2, format!("{error}\n\n{USAGE}")));
     let report = match command {
-        Command::Generate(args) => run_generate(args),
+        Command::Generate(args) => run_generate(*args),
         Command::Inspect(path) => run_inspect(path),
     };
     println!("{report}");

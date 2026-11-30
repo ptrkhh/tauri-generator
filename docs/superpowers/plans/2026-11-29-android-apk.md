@@ -169,7 +169,7 @@ Gates 1 (APK half), 3, 9 and 10.
 2. Icon rendering in `webwrap-apk`, with tests: the round icon's corners are transparent, and the foreground's content stays inside the safe zone.
 3. The pack integration: `generate` with an APK, `existing` for APKs, and `verify`.
    - Tests on Linux: a generated and verified APK; refusing a foreign `.apk`; replacing another generated app; regenerating gives a higher version code.
-   - The template comes from `WEBWRAP_APK_TEMPLATE`, skipped when unset. CI sets it.
+   - The template comes from `WEBWRAP_TEMPLATE_APK`, skipped when unset. CI sets it.
 4. The reusable template workflow, and embedding in both generators.
 5. Generator commands and page: the key's lifecycle and DPAPI, backup and restore commands through the dialogs, the Android card and the floor prompt.
    - `e2e/generator-page.mjs` covers the new card with stubbed commands.
