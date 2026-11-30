@@ -4453,6 +4453,7 @@ version = "0.1.0"
 dependencies = [
  "image",
  "serde_json",
+ "webwrap-apk",
  "webwrap-pack",
  "webwrap-spec",
 ]
@@ -4464,6 +4465,7 @@ dependencies = [
  "serde",
  "tauri",
  "tauri-build",
+ "webwrap-apk",
  "webwrap-discover",
  "webwrap-pack",
  "webwrap-spec",
@@ -4476,8 +4478,10 @@ version = "0.1.0"
 dependencies = [
  "editpe",
  "image",
+ "serde",
  "serde_json",
  "url",
+ "webwrap-apk",
  "webwrap-spec",
 ]
 

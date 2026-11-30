@@ -48,7 +48,7 @@ impl Fixture {
         colour: [u8; 4],
         dir: &Path,
     ) -> Result<Generated, PackError> {
-        generate(input, &png(64, colour), dir, self.templates())
+        generate(input, &png(64, colour), dir, Some(self.templates()), None)
     }
 }
 
@@ -201,7 +201,7 @@ fn failures_leave_the_folder_exactly_as_it_was() {
     let cases: Vec<(&str, Result<Generated, PackError>)> = vec![
         (
             "non-square icon",
-            generate(&twitter, &not_square, &dir, fixture.templates()),
+            generate(&twitter, &not_square, &dir, Some(fixture.templates()), None),
         ),
         (
             "empty name",
@@ -217,10 +217,11 @@ fn failures_leave_the_folder_exactly_as_it_was() {
                 &twitter,
                 &png(64, BLUE),
                 &dir,
-                Templates {
+                Some(Templates {
                     x64: &fixture.arm64,
                     arm64: &fixture.x64,
-                },
+                }),
+                None,
             ),
         ),
     ];

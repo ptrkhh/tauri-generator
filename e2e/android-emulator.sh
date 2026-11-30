@@ -38,7 +38,10 @@ refused() { # <expected error> <apk>
   echo "ok: $2 refused with $1"
 }
 
-adb logcat -c # only this run's lines may satisfy `logged`
+# A big buffer, so Google services' chatter cannot rotate our lines out
+# before `logged` reads them; then only this run's lines count.
+adb logcat -G 16M
+adb logcat -c
 
 echo "== gate 2: two apps side by side"
 adb install out/a.apk

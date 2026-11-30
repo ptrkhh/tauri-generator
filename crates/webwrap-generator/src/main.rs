@@ -1,6 +1,7 @@
 //! `tauri_generator`: the window that turns a website into its two Windows
-//! apps (sub-project F). Discovery is `webwrap-discover`, generation is
-//! `webwrap_pack::generate`; this file is the window and four commands.
+//! apps and its APK (sub-projects F and G3). Discovery is `webwrap-discover`,
+//! generation is `webwrap_pack::generate`; this file is the window, its
+//! commands, and the Android signing key's storage.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
@@ -12,20 +13,31 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 use tauri::webview::NewWindowResponse;
 use tauri::{WebviewUrl, WebviewWindowBuilder};
+use webwrap_apk::Key;
 use webwrap_discover::Discovery;
-use webwrap_pack::{AppInput, Templates};
+use webwrap_pack::{apk_floor, build_spec, Android, AndroidState, AppInput, Templates};
 use webwrap_spec::{Adapter, Assoc};
 use windows::core::HSTRING;
-use windows::Win32::Foundation::{ERROR_CANCELLED, HWND};
+use windows::core::{Interface, PCWSTR};
+use windows::Win32::Foundation::{LocalFree, ERROR_CANCELLED, HLOCAL, HWND};
+use windows::Win32::Security::Cryptography::{
+    CryptProtectData, CryptUnprotectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB,
+};
 use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_INPROC_SERVER};
+use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
 use windows::Win32::UI::Shell::{
-    FileOpenDialog, IFileOpenDialog, IShellItem, SHCreateItemFromParsingName, FOS_FORCEFILESYSTEM,
+    FileOpenDialog, FileSaveDialog, IFileDialog, IFileOpenDialog, IFileSaveDialog, IShellItem,
+    SHCreateItemFromParsingName, FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM, FOS_OVERWRITEPROMPT,
     FOS_PATHMUSTEXIST, FOS_PICKFOLDERS, SIGDN_FILESYSPATH,
 };
 use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK};
 
 const TEMPLATE_X64: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/template-x64.exe"));
 const TEMPLATE_ARM64: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/template-arm64.exe"));
+const TEMPLATE_APK: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/template.apk"));
+/// A backup file is a few kilobytes per hundred apps; anything far larger
+/// is not one.
+const MAX_BACKUP_BYTES: u64 = 4 * 1024 * 1024;
 
 /// The bundled page's origin, the only one the window may show.
 const ORIGIN: &str = "https://tauri.localhost";
@@ -75,6 +87,9 @@ struct Request {
     associations: Vec<Assoc>,
     icon_png: Vec<u8>,
     out_dir: PathBuf,
+    /// The installed Android version, when the page asked for it after a
+    /// restore.
+    installed_version: Option<u32>,
 }
 
 #[derive(Serialize)]
@@ -83,10 +98,88 @@ struct Written {
     replaced: &'static str,
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Generated {
+    outputs: Vec<Written>,
+    /// `<slug>.apk`, unless `needs_floor`.
+    apk: Option<Written>,
+    version_code: Option<u32>,
+    /// The key was restored and this app's installed version is unknown:
+    /// the page asks for it, and the APK waits.
+    needs_floor: bool,
+}
+
+/// Held while the Android state is read and written: `generate` runs off the
+/// main thread, the backup and restore commands on it.
+static STATE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// `<data>\android\state.json`: the signing key, sealed, and the version codes.
+fn state_path() -> Result<PathBuf, String> {
+    Ok(data_dir()?.join("android").join("state.json"))
+}
+
+/// DPAPI, current user: the key file is useless to another account or PC.
+/// Backups carry the key unsealed, for exactly that reason.
+fn dpapi(data: &[u8], seal: bool) -> Result<Vec<u8>, String> {
+    let input = CRYPT_INTEGER_BLOB {
+        cbData: u32::try_from(data.len()).map_err(|_| "too large to seal")?,
+        pbData: data.as_ptr() as *mut u8,
+    };
+    let mut output = CRYPT_INTEGER_BLOB::default();
+    unsafe {
+        let done = if seal {
+            CryptProtectData(
+                &input,
+                PCWSTR::null(),
+                None,
+                None,
+                None,
+                CRYPTPROTECT_UI_FORBIDDEN,
+                &mut output,
+            )
+        } else {
+            CryptUnprotectData(
+                &input,
+                None,
+                None,
+                None,
+                None,
+                CRYPTPROTECT_UI_FORBIDDEN,
+                &mut output,
+            )
+        };
+        done.map_err(|error| {
+            format!(
+                "Windows could not {} the Android signing key: {}",
+                if seal { "protect" } else { "unlock" },
+                error.message()
+            )
+        })?;
+        let bytes = std::slice::from_raw_parts(output.pbData, output.cbData as usize).to_vec();
+        let _ = LocalFree(Some(HLOCAL(output.pbData as _)));
+        Ok(bytes)
+    }
+}
+
+/// The state and its key, made on the first APK.
+fn android_state() -> Result<(AndroidState, Key), String> {
+    let path = state_path()?;
+    let state = match AndroidState::open(&path).map_err(|e| e.to_string())? {
+        Some(state) => state,
+        None => {
+            let key = Key::generate()?;
+            AndroidState::create(&path, dpapi(&key.save(), true)?).map_err(|e| e.to_string())?
+        }
+    };
+    let key = Key::load(&dpapi(&state.sealed_key, false)?)?;
+    Ok((state, key))
+}
+
 #[tauri::command]
-async fn generate(request: Request) -> Result<Vec<Written>, String> {
+async fn generate(request: Request) -> Result<Generated, String> {
     off_main(move || {
-        if TEMPLATE_X64.is_empty() || TEMPLATE_ARM64.is_empty() {
+        if TEMPLATE_X64.is_empty() || TEMPLATE_ARM64.is_empty() || TEMPLATE_APK.is_empty() {
             return Err("this generator was built without its app templates".into());
         }
         let input = AppInput {
@@ -98,23 +191,140 @@ async fn generate(request: Request) -> Result<Vec<Written>, String> {
             adapter: request.adapter,
             file_associations: request.associations,
         };
+        let (spec, _) = build_spec(&input).map_err(|error| error.to_string())?;
+        // One generation or key change at a time: a restore landing between
+        // this read and the reservation would otherwise be written over.
+        let _state_lock = STATE_LOCK
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        let (mut state, key) = android_state()?;
+        // After a restore: the user's number and this app's latest APK in
+        // the chosen folder each give a floor; the higher one counts.
+        if state.needs_floor(&spec.app_id) {
+            let apk = request.out_dir.join(format!("{}.apk", spec.slug));
+            let found = apk_floor(&apk, &key, &spec.app_id);
+            if let Some(code) = request.installed_version.max(found) {
+                state
+                    .verify_floor(&spec.app_id, code)
+                    .map_err(|error| error.to_string())?;
+            }
+        }
+        let needs_floor = state.needs_floor(&spec.app_id);
         let templates = Templates {
             x64: TEMPLATE_X64,
             arm64: TEMPLATE_ARM64,
         };
-        let generated =
-            webwrap_pack::generate(&input, &request.icon_png, &request.out_dir, templates)
-                .map_err(|error| error.to_string())?;
-        Ok(generated
-            .outputs
-            .into_iter()
-            .map(|output| Written {
-                path: output.path.display().to_string(),
-                replaced: output.replaced.as_str(),
-            })
-            .collect())
+        let android = (!needs_floor).then_some(Android {
+            template: TEMPLATE_APK,
+            key: &key,
+            state: &mut state,
+        });
+        let generated = webwrap_pack::generate(
+            &input,
+            &request.icon_png,
+            &request.out_dir,
+            Some(templates),
+            android,
+        )
+        .map_err(|error| error.to_string())?;
+        let written = |path: &std::path::Path, replaced: webwrap_pack::Replaced| Written {
+            path: path.display().to_string(),
+            replaced: replaced.as_str(),
+        };
+        Ok(Generated {
+            outputs: generated
+                .outputs
+                .iter()
+                .map(|output| written(&output.path, output.replaced))
+                .collect(),
+            version_code: generated.apk.as_ref().map(|apk| apk.version_code),
+            apk: generated.apk.map(|apk| written(&apk.path, apk.replaced)),
+            needs_floor,
+        })
     })
     .await
+}
+
+/// Save a backup of the Android signing key and version codes where the
+/// user chooses. A sync command: the dialog needs the window's COM thread.
+#[tauri::command]
+fn backup_android_key(window: tauri::WebviewWindow) -> Result<Option<String>, String> {
+    let owner = window.hwnd().map_err(|error| error.to_string())?;
+    let _state_lock = STATE_LOCK
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner());
+    let (state, key) = android_state()?;
+    let Some(path) = choose_file(owner, true).map_err(|error| error.message())? else {
+        return Ok(None);
+    };
+    std::fs::write(&path, state.backup(&key.save()))
+        .map_err(|error| format!("could not write {path}: {error}"))?;
+    Ok(Some(path))
+}
+
+/// Replace the Android key and version codes with a backup the user picks.
+/// Every app's version then waits to be verified (base design).
+#[tauri::command]
+fn restore_android_key(window: tauri::WebviewWindow) -> Result<Option<String>, String> {
+    use std::io::Read;
+    let owner = window.hwnd().map_err(|error| error.to_string())?;
+    let Some(path) = choose_file(owner, false).map_err(|error| error.message())? else {
+        return Ok(None);
+    };
+    let mut backup = Vec::new();
+    std::fs::File::open(&path)
+        .and_then(|file| file.take(MAX_BACKUP_BYTES).read_to_end(&mut backup))
+        .map_err(|error| format!("could not read {path}: {error}"))?;
+    let _state_lock = STATE_LOCK
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner());
+    AndroidState::restore(&state_path()?, &backup, |key| dpapi(key, true))
+        .map_err(|error| error.to_string())?;
+    Ok(Some(path))
+}
+
+/// The save (backup) or open (restore) dialog for a backup file.
+fn choose_file(owner: HWND, save: bool) -> windows::core::Result<Option<String>> {
+    unsafe {
+        let dialog: IFileDialog = if save {
+            let dialog: IFileSaveDialog =
+                CoCreateInstance(&FileSaveDialog, None, CLSCTX_INPROC_SERVER)?;
+            dialog.SetFileName(&HSTRING::from("webwrap-android-backup.json"))?;
+            dialog.SetTitle(&HSTRING::from(
+                "Back up the Android signing key (keep this file private)",
+            ))?;
+            dialog.cast()?
+        } else {
+            let dialog: IFileOpenDialog =
+                CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
+            dialog.SetTitle(&HSTRING::from("Restore the Android signing key"))?;
+            dialog.cast()?
+        };
+        let extra = if save {
+            FOS_OVERWRITEPROMPT
+        } else {
+            FOS_FILEMUSTEXIST
+        };
+        dialog
+            .SetOptions(dialog.GetOptions()? | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST | extra)?;
+        let (name, pattern) = (HSTRING::from("WebWrap backup"), HSTRING::from("*.json"));
+        dialog.SetFileTypes(&[COMDLG_FILTERSPEC {
+            pszName: PCWSTR(name.as_ptr()),
+            pszSpec: PCWSTR(pattern.as_ptr()),
+        }])?;
+        dialog.SetDefaultExtension(&HSTRING::from("json"))?;
+        if let Err(error) = dialog.Show(Some(owner)) {
+            return if error.code() == ERROR_CANCELLED.to_hresult() {
+                Ok(None)
+            } else {
+                Err(error)
+            };
+        }
+        let name = dialog.GetResult()?.GetDisplayName(SIGDN_FILESYSPATH)?;
+        let path = name.to_string();
+        CoTaskMemFree(Some(name.0 as *const _));
+        Ok(Some(path.map_err(|_| windows::core::Error::empty())?))
+    }
 }
 
 /// The Windows folder picker, opening at the last folder chosen. A sync
@@ -196,7 +406,9 @@ fn main() {
             discover,
             pick_folder,
             generate,
-            show_in_folder
+            show_in_folder,
+            backup_android_key,
+            restore_android_key
         ])
         .setup(move |app| {
             let mut builder =

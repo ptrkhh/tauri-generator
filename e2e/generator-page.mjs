@@ -103,7 +103,8 @@ run(async () => {
     /** Press Generate with a folder chosen, and return the request sent. */
     const generated = async () => {
       await page.evaluate(`window.__answers.pick_folder = 'C:\\\\out';
-        window.__answers.generate = [{ path: 'C:\\\\out\\\\site-x64.exe', replaced: 'sameApp' }, { path: 'C:\\\\out\\\\site-arm64.exe', replaced: 'otherApp' }];
+        window.__answers.generate = { outputs: [{ path: 'C:\\\\out\\\\site-x64.exe', replaced: 'sameApp' }, { path: 'C:\\\\out\\\\site-arm64.exe', replaced: 'otherApp' }],
+          apk: { path: 'C:\\\\out\\\\site.apk', replaced: 'none' }, versionCode: 3, needsFloor: false };
         document.getElementById('result').hidden = true;
         document.getElementById('generate').click(); 1`);
       await until(() => page.evaluate(`!document.getElementById('result').hidden`), 'the result card');
@@ -142,6 +143,44 @@ run(async () => {
       assert(JSON.stringify(request.associations.map((a) => a.extension)) === '[".foo"]', `associations: ${JSON.stringify(request.associations)}`);
       const shown = await page.evaluate(`document.getElementById('outputs').textContent`);
       assert(shown.includes('updated') && shown.includes('replaced another generated app'), `result: ${shown}`);
+    });
+
+    await check('the APK is listed with its version; after a restore the page asks for it and sends it', async () => {
+      await findWith(discovery({ candidates: [candidate('icon', 'green.ico', 'image/x-icon')] }));
+      const first = await generated();
+      assert(first.installedVersion === null, `installedVersion: ${first.installedVersion}`);
+      const shown = await page.evaluate(`document.getElementById('outputs').textContent`);
+      assert(shown.includes('site.apk: created (Android version 3)'), `result: ${shown}`);
+      assert(await page.evaluate(`document.getElementById('floor').hidden`), 'the version prompt shows without a restore');
+
+      await page.evaluate(`window.__answers.generate = { outputs: [], apk: null, versionCode: null, needsFloor: true };
+        window.__calls.length = 0;
+        document.getElementById('result').hidden = true;
+        document.getElementById('generate').click(); 1`);
+      await until(() => page.evaluate(`!document.getElementById('floor').hidden`), 'the version prompt');
+      await page.evaluate(`window.__calls.length = 0;
+        document.getElementById('floor-version').value = '41';
+        document.getElementById('floor-form').requestSubmit(); 1`);
+      await until(() => page.evaluate(`window.__calls.some((call) => call.command === 'generate')`), 'the second generate');
+      const again = await page.evaluate(`window.__calls.find((call) => call.command === 'generate').args.request`);
+      assert(again.installedVersion === 41 && again.outDir === 'C:\\out', `request: ${JSON.stringify(again).slice(0, 300)}`);
+      assert(!(await page.evaluate(`window.__calls.some((call) => call.command === 'pick_folder')`)), 'the folder was asked again');
+    });
+
+    await check('the signing key buttons call their commands; restore asks first', async () => {
+      await page.evaluate(`window.__calls.length = 0;
+        window.__answers.backup_android_key = 'C:\\\\keys\\\\backup.json';
+        window.__answers.restore_android_key = 'C:\\\\keys\\\\backup.json';
+        window.confirm = () => false;
+        document.getElementById('restore').click();
+        document.getElementById('backup').click(); 1`);
+      await until(() => page.evaluate(`document.getElementById('status').textContent.includes('backup.json')`), 'the backup message');
+      let commands = await page.evaluate(`window.__calls.map((call) => call.command)`);
+      assert(JSON.stringify(commands) === '["backup_android_key"]', `a declined restore still ran: ${commands}`);
+      await page.evaluate(`window.confirm = () => true; document.getElementById('restore').click(); 1`);
+      await until(() => page.evaluate(`document.getElementById('status').textContent.startsWith('Restored')`), 'the restore message');
+      commands = await page.evaluate(`window.__calls.map((call) => call.command)`);
+      assert(JSON.stringify(commands) === '["backup_android_key","restore_android_key"]', `commands: ${commands}`);
     });
 
     await check('with no usable icon, the initials icon is chosen', async () => {

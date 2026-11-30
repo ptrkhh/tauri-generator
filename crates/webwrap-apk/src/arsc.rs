@@ -74,8 +74,9 @@ pub fn set_package_name(arsc: &mut [u8], name: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// The files of every `mipmap/ic_launcher*` PNG, in every configuration.
-pub fn launcher_icons(arsc: &[u8]) -> Result<Vec<String>, String> {
+/// Every `mipmap/ic_launcher*` PNG, in every configuration: (file, resource
+/// name), such as `("res/9w.png", "ic_launcher")`.
+pub fn launcher_icons(arsc: &[u8]) -> Result<Vec<(String, String)>, String> {
     let all = chunks(arsc)?;
     let (_, pool_at, pool_size) = *all
         .iter()
@@ -144,7 +145,7 @@ pub fn launcher_icons(arsc: &[u8]) -> Result<Vec<String>, String> {
                 .get(u32_at(chunk, value + 4)? as usize)
                 .ok_or("bad resource value")?;
             if file.ends_with(".png") {
-                files.push(file.clone());
+                files.push((file.clone(), key.clone()));
             }
         }
     }

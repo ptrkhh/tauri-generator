@@ -13,7 +13,12 @@ on:
     - cron: "17 5 * * 1"
 
 jobs:
+  # The generators embed the Android template APK (sub-project G3).
+  android-template:
+    uses: ./.github/workflows/android-template.yml
+
   test:
+    needs: android-template
     strategy:
       fail-fast: false
       matrix:
@@ -40,6 +45,16 @@ jobs:
         with:
           key: ${{ matrix.target }}
       - run: cargo fmt --all -- --check
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-template
+          path: android-template
+      - name: Point the generators and pack's APK tests at the template APK
+        shell: pwsh
+        run: |
+          $apk = "$PWD\android-template\template.apk"
+          if (-not (Test-Path $apk)) { throw "the template APK did not download to $apk" }
+          "WEBWRAP_TEMPLATE_APK=$apk" >> $env:GITHUB_ENV
       - run: cargo test -p webwrap-spec -p webwrap-bridge -p webwrap-discover
       # The generator embeds both architectures' runtime, so every runner
       # builds both release templates; the packaging tests use them too.

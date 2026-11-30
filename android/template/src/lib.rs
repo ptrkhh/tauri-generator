@@ -19,6 +19,9 @@ const BUNDLED: &str = "https://tauri.localhost/index.html";
 /// off limits, so the site cannot navigate to the app's own pages and IPC.
 static SITE_OPENED: AtomicBool = AtomicBool::new(false);
 
+/// Set when the bundled page first finishes loading and the start begins.
+static STARTED: AtomicBool = AtomicBool::new(false);
+
 fn allow_navigation(url: &Url) -> bool {
     match url.host_str() {
         Some("tauri.localhost" | "ipc.localhost") => !SITE_OPENED.load(Ordering::SeqCst),
@@ -58,27 +61,34 @@ fn show_error(window: &WebviewWindow, message: &str) {
 pub fn run() {
     tauri::Builder::default()
         .setup(|app| {
-            let window =
-                WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
-                    // The bundled page is https://tauri.localhost.
-                    .use_https_scheme(true)
-                    .on_navigation(|url| {
-                        let allow = allow_navigation(url);
-                        if !allow {
-                            log(&format!("blocked {url}"));
-                        }
-                        allow
-                    })
-                    .on_page_load(|_, payload| {
-                        if payload.event() == PageLoadEvent::Finished {
-                            log(&format!("loaded {}", payload.url()));
-                        }
-                    })
-                    .build()?;
-            #[cfg(target_os = "android")]
-            android::start(window);
-            #[cfg(not(target_os = "android"))]
-            show_error(&window, "this runtime runs only on Android");
+            WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+                // The bundled page is https://tauri.localhost.
+                .use_https_scheme(true)
+                .on_navigation(|url| {
+                    let allow = allow_navigation(url);
+                    if !allow {
+                        log(&format!("blocked {url}"));
+                    }
+                    allow
+                })
+                .on_page_load(|window, payload| {
+                    if payload.event() != PageLoadEvent::Finished {
+                        return;
+                    }
+                    log(&format!("loaded {}", payload.url()));
+                    // Start once the bundled page has loaded: a navigation
+                    // to the site or to the error message, sent while that
+                    // first load was still running, was lost on a run.
+                    if payload.url().host_str() == Some("tauri.localhost")
+                        && !STARTED.swap(true, Ordering::SeqCst)
+                    {
+                        #[cfg(target_os = "android")]
+                        android::start(window);
+                        #[cfg(not(target_os = "android"))]
+                        show_error(&window, "this runtime runs only on Android");
+                    }
+                })
+                .build()?;
             Ok(())
         })
         .run(tauri::generate_context!())

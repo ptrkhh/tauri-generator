@@ -54,6 +54,24 @@
   <section id="result" hidden aria-live="polite">
     <h2>Done</h2>
     <ul id="outputs"></ul>
+    <div id="floor" hidden>
+      <p>The Android signing key was restored, so the version of this app on the phone is unknown, and the APK was not made.
+        On the phone, Settings › Apps › this app shows its version. Enter it here (0 if it is not installed).</p>
+      <form id="floor-form" class="row">
+        <input id="floor-version" type="number" min="0" max="2099999999" required aria-label="Installed Android version">
+        <button>Make the APK</button>
+      </form>
+    </div>
+  </section>
+
+  <section id="android-key">
+    <h2>Android signing key</h2>
+    <p class="hint">Every APK from this PC is signed with one key. Regenerating updates an installed app only with the same key.
+      A backup lets another PC, or this one after a reinstall, keep updating them. Keep the backup private.</p>
+    <div class="row">
+      <button id="backup" type="button">Back up…</button>
+      <button id="restore" type="button">Restore…</button>
+    </div>
   </section>
 </main>
 </body>

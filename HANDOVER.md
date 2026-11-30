@@ -1,6 +1,6 @@
 # WebWrap handover
 
-Updated 2026-12-01. The spikes and sub-projects A-D are finished; E and F are implemented and await their PC checks (T-V, W-Y). Phase 2 has started: G1, the Android template-rewrite spike, is done with a **go**. G2, the Android runtime, is done, and G3, the generator's APK output, is next. A fresh Codex/Claude session should start here:
+Updated 2026-12-01. The spikes and sub-projects A-D are finished; E and F are implemented and await their PC checks (T-V, W-Y). Phase 2 has started: G1, the Android template-rewrite spike, is done with a **go**. G2, the Android runtime, and G3, the generator's APK output, are done. Their phone checks (Z1-Z6) are queued, and G4 (files) is next. A fresh Codex/Claude session should start here:
 
 - Work on `main` in the repository root. The `spike/photopea-windows-writeback` branch and its `.worktrees/photopea-windows-writeback` linked worktree were merged and removed; do not look for them.
 - Current code HEAD: check `git log -1 --format=%H` rather than trusting a hash recorded here, which goes stale as soon as the next commit lands.
@@ -60,7 +60,7 @@ The follow-on work was brainstormed on 2026-09-16. The Windows track is split in
 | D | File bridge and adapters | D1 runtime plumbing; D2 `vscode.dev`; D3 Photopea; D4 generic sites | 6, 7, 8, save half of 4 and 5 | **done**: D1 (6, 7, 8), D2 (save half of 5), D3 (save half of 4), D4 (generic sites), each reviewed and verified in CI, live sites included |
 | E | Association registration | HKCU registration, "Open with", first-launch offer | double-click half of 4 and 5 | **implemented**, verified in CI (registry round trip, stored command); gates close on the PC checks T-V |
 | F | Generator UI and discovery | Tauri shell, discovery chain and gallery, association editor | 1 | **implemented**, verified in CI on both architectures; PC checks W-Y queued |
-| G | Android APK (phase 2) | G1 spike; G2 runtime; G3 generator output; G4 files | 1 (APK half), 2, 3, 9, 10, Android half of 4 | **G1 done** (go); **G2 done** (gates 2 and 14 in the emulator; phone checks queue with G3); G3 next; plan approved |
+| G | Android APK (phase 2) | G1 spike; G2 runtime; G3 generator output; G4 files | 1 (APK half), 2, 3, 9, 10, Android half of 4 | **G1 done** (go); **G2 and G3 done** (gates 1-3, 9, 10 and 14 in CI and the emulator; phone checks Z1-Z6 queued); G4 next |
 
 ### Sub-project B, done 2026-11-20
 
@@ -219,7 +219,7 @@ Spec: [`docs/superpowers/specs/2026-11-29-android-apk-design.md`](docs/superpowe
   - `zip` aligns stored entries for `zipalign -P 16 4`.
   - `rewrite()` and `sign()` sign with v2, ECDSA P-256 via `ring`, and a hand-made certificate.
   - **`Key::save` stores the certificate with the PKCS#8 key.** Android compares signer certificates byte for byte, and ECDSA signatures are randomised, so the certificate must never be remade.
-- **CI job `spike`** runs the unit tests against the real template (`WEBWRAP_APK_TEMPLATE`), then `webwrap-apk-spike`. It checks the four APKs with apksigner, zipalign, aapt2, readelf and a placeholder scan. Then an API 35 x86_64 emulator checks the side-by-side install, launch, in-place update, downgrade refusal and different-key refusal (`e2e/android-emulator.sh`). All pass.
+- **CI job `spike`** runs the unit tests against the real template (`WEBWRAP_TEMPLATE_APK`), then `webwrap-apk-spike`. It checks the four APKs with apksigner, zipalign, aapt2, readelf and a placeholder scan. Then an API 35 x86_64 emulator checks the side-by-side install, launch, in-place update, downgrade refusal and different-key refusal (`e2e/android-emulator.sh`). All pass.
 - **Pushing workflow changes:** `gh`'s OAuth token lacks the `workflow` scope, so push over SSH (`git push git@github.com:ptrkhh/tauri-generator.git <branch>`).
 
 ### Sub-project G2, done 2026-12-01
@@ -234,6 +234,22 @@ Evidence: [`docs/evidence/2026-12-01-android-runtime.md`](docs/evidence/2026-12-
   - `tauri android init` works with a stub `JAVA_HOME` and NDK `source.properties`, if `gen/android` ever needs regenerating.
 - **The test APKs** come from `cargo run -p webwrap-apk --example spike -- template.apk out`.
 
+### Sub-project G3, done 2026-12-01
+
+Evidence: [`docs/evidence/2026-12-01-android-generator.md`](docs/evidence/2026-12-01-android-generator.md). Branch `feat/android-generator`.
+
+- **The generator writes `<slug>.apk`** beside the two exe files, through `webwrap_pack::generate(input, icon, dir, Option<Templates>, Option<Android>)`. That function also runs APK-only, which the Linux CLI uses.
+- **`webwrap_pack::AndroidState`** keeps the signing key and the version codes in one file:
+  - in the window, `%LOCALAPPDATA%\WebWrap\generator\android\state.json`, with the key sealed by DPAPI;
+  - in the CLI, wherever `--android` points, with the key unsealed.
+- **The version-code rules:**
+  - codes are reserved before signing and never reused;
+  - a restore keeps the replaced state beside it, then makes every app, listed or not, wait for a verified floor;
+  - the floor comes from the folder's APK (`apk_floor`) or from the version the user types, which Android's App info shows, since `versionName` is the code.
+- **Embedding.** `WEBWRAP_TEMPLATE_APK` names the template for both generators' builds and for pack's and webwrap-apk's tests. `android-template.yml` is a reusable workflow that `android.yml` and `windows.yml` both call.
+- **Reading APKs from output folders** goes through `webwrap_apk::inspect`, which verifies first and is bounded. `webwrap-generate inspect --input x.apk` uses it.
+- **Local Windows builds of the generator** need clang-cl, which `cargo xwin` lacks here, for aws-lc-sys and ring. CI is the compiler for it.
+
 ## Immediate next step: the PC run, then phase 2
 
 **The hands-on PC run queued in `docs/windows-runs/NEXT.md`:**
@@ -245,7 +261,7 @@ Evidence: [`docs/evidence/2026-12-01-android-runtime.md`](docs/evidence/2026-12-
 
 **Phase 2**, each needing its own spec with the user:
 
-- Android APK generation (sub-project G, spec and plan approved): G1 and G2 are done. G3, the generator's APK output, is next, as planned in the G plan;
+- Android APK generation (sub-project G, spec and plan approved): G1-G3 are done, and their phone checks are Z1-Z6 in the PC run. G4 (files) is next, as planned in the G plan, starting with its measurement spike;
 - custom DNS over HTTPS: gates 12 and 13, and the generator's DNS field;
 - code signing.
 

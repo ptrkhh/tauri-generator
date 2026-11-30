@@ -1,7 +1,8 @@
 name: android
 
-# G1 spike (docs/superpowers/plans/2026-11-29-android-apk.md): build the
-# Android template APK and report what the rewrite has to deal with.
+# Sub-project G (docs/superpowers/plans/2026-11-29-android-apk.md): build the
+# Android template APK, rewrite and sign test apps from it, and check them
+# with Android's tools and in an emulator.
 on:
   push:
     branches: [main, "feat/**"]
@@ -13,81 +14,7 @@ permissions:
 
 jobs:
   template:
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: "17"
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-
-      - name: Toolchain
-        run: |
-          rustup target add aarch64-linux-android x86_64-linux-android
-          echo "NDK_HOME=$ANDROID_NDK_LATEST_HOME" >> "$GITHUB_ENV"
-          echo "BUILD_TOOLS=$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)" >> "$GITHUB_ENV"
-          echo "NDK: $ANDROID_NDK_LATEST_HOME"
-
-      - name: Prepare the template
-        working-directory: android/template
-        run: |
-          # The workspace lockfile keeps the template on the same pins.
-          cp ../../Cargo.lock .
-          node icon.mjs
-          # gen/android is committed (placeholder applicationId, MainActivity).
-          # The CLI comes from package-lock.json; Gradle's rustBuild task
-          # calls it back as `npm run tauri`.
-          npm ci
-          grep -q 'applicationId = "app.webwrap.template"' gen/android/app/build.gradle.kts
-
-      - name: Build the template APK
-        working-directory: android/template
-        env:
-          # 16 KB pages for Android 15+ devices, whatever the NDK's default.
-          RUSTFLAGS: -C link-arg=-Wl,-z,max-page-size=16384
-        run: npm run tauri -- android build --apk --ci --target aarch64 x86_64
-
-      - name: MainActivity forwards what wry's chrome client overrides
-        run: |
-          gen=android/template/gen/android/app/src/main/java/dev/webwrap/runtime
-          wry=$(grep -oE 'override fun [A-Za-z]+' "$gen/generated/RustWebChromeClient.kt" | grep -vE 'onPermissionSelect|onActivityResult' | sort -u)
-          ours=$(sed -n '/^class PopupsToBrowser/,$p' "$gen/MainActivity.kt" | grep -oE 'override fun [A-Za-z]+' | grep -vE 'onCreateWindow|shouldOverrideUrlLoading' | sort -u)
-          echo "$wry"
-          if [ "$wry" != "$ours" ]; then
-            echo "FAIL: PopupsToBrowser must forward exactly what RustWebChromeClient overrides"
-            diff <(echo "$wry") <(echo "$ours") || true
-            exit 1
-          fi
-
-      - name: Inspect the template
-        run: |
-          apk=$(find android/template/gen/android/app/build/outputs/apk -name '*.apk' | head -1)
-          echo "built: $apk"
-          cp "$apk" template.apk
-          ls -l template.apk
-          echo "::group::badging"; "$BUILD_TOOLS/aapt2" dump badging template.apk; echo "::endgroup::"
-          echo "::group::manifest"; "$BUILD_TOOLS/aapt2" dump xmltree --file AndroidManifest.xml template.apk; echo "::endgroup::"
-          echo "::group::resource packages"; "$BUILD_TOOLS/aapt2" dump resources template.apk | grep -i '^package\|Package name'; echo "::endgroup::"
-          echo "::group::entries"; unzip -lv template.apk; echo "::endgroup::"
-          mkdir unpacked && (cd unpacked && unzip -q ../template.apk)
-          echo "::group::placeholder hits (UTF-8, then UTF-16)"
-          grep -rla 'app\.webwrap\.template' unpacked || true
-          grep -rlaP 'a\x00p\x00p\x00\.\x00w\x00e\x00b\x00w\x00r\x00a\x00p\x00\.\x00t\x00e\x00m\x00p' unpacked || true
-          echo "::endgroup::"
-          echo "::group::ELF LOAD alignment"
-          for so in unpacked/lib/*/*.so; do echo "$so"; readelf -lW "$so" | grep LOAD; done
-          echo "::endgroup::"
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: android-template
-          path: template.apk
+    uses: ./.github/workflows/android-template.yml
 
   # G1 steps 2-3: rewrite the template for two made-up sites, sign them, and
   # check them with Android's own tools and in an x86_64 emulator.
@@ -105,17 +32,32 @@ jobs:
       - name: Toolchain
         run: echo "BUILD_TOOLS=$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)" >> "$GITHUB_ENV"
 
-      - name: Unit tests, the real template included
+      - name: Unit tests, the real template included (webwrap-apk, pack's APK half)
         env:
-          WEBWRAP_APK_TEMPLATE: ${{ github.workspace }}/template.apk
+          WEBWRAP_TEMPLATE_APK: ${{ github.workspace }}/template.apk
         run: |
           cargo clippy -p webwrap-apk --all-targets -- -D warnings
           cargo test -p webwrap-apk -- --nocapture
+          # The APK half of pack (G3); its other tests need the Windows templates.
+          cargo test -p webwrap-pack --test generate_apk --test android_state -- --nocapture
 
-      - name: Rewrite and sign
+      - name: Rewrite and sign (the spike example, then the generator)
         run: |
           set -o pipefail
           cargo run --release -p webwrap-apk --example spike -- template.apk out | tee -a "$GITHUB_ENV"
+          # G3: the generator's own APKs (CLI, APK only, its own key) replace
+          # a, a2 and b, so the emulator installs and updates what it writes.
+          WEBWRAP_TEMPLATE_APK=$PWD/template.apk cargo build --release -p webwrap-generate
+          mkdir gen-out
+          gen() {
+            target/release/webwrap-generate generate --url "$1" --name "$2" --out gen-out \
+              --icon docs/windows-runs/fixtures/photopea-red.png --android gen-state.json --no-exe \
+              --assoc .psd image/vnd.adobe.photoshop "Photoshop image"
+            cp gen-out/example.apk "out/$3"
+          }
+          gen example.com "Example A" a.apk
+          gen example.com "Example A" a2.apk
+          gen example.org "Example B" b.apk
           ls -l template.apk out
 
       - name: Static checks
