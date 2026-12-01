@@ -21,16 +21,40 @@ import android.webkit.WebViewClient
 import androidx.activity.enableEdgeToEdge
 
 class MainActivity : TauriActivity() {
+  private val files = Files(this)
+  private var webView: WebView? = null
+
   override fun onCreate(savedInstanceState: Bundle?) {
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
+    files.receive(intent)
   }
+
+  // launchMode singleTask: a file opened while the app runs comes here.
+  override fun onNewIntent(intent: Intent) {
+    super.onNewIntent(intent)
+    files.receive(intent)
+  }
+
+  @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
+  override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+    if (!files.onResult(requestCode, resultCode, data)) super.onActivityResult(requestCode, resultCode, data)
+  }
+
+  /** From the runtime (lib.rs), once the spec is checked and before the page opens. */
+  fun enableFiles(script: String, origins: String, mode: String) {
+    webView?.let { files.enable(it, script, origins.split('\n'), mode) }
+  }
+
+  /** From the runtime: the top level left the trusted origins. */
+  fun revokeFiles() = files.revoke()
 
   // Pop-ups go to the browser (spec G2). wry sets its own chrome client
   // after this hook, so the wrap is posted to run once creation is done.
   // API 24-25 cannot read a WebView's chrome client back, so there pop-ups
   // keep Android's default: they load in place, under the navigation policy.
   override fun onWebViewCreate(webView: WebView) {
+    this.webView = webView
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
     webView.post {
       val wry = webView.webChromeClient ?: return@post

@@ -54,6 +54,8 @@ jobs:
 
       - name: MainActivity forwards what wry's chrome client overrides
         run: |
+          # G4: the Photopea shell page is the Windows runtime's, copied.
+          cmp android/template/ui/photopea.html crates/webwrap-runtime/ui/photopea.html
           gen=android/template/gen/android/app/src/main/java/dev/webwrap/runtime
           wry=$(grep -oE 'override fun [A-Za-z]+' "$gen/generated/RustWebChromeClient.kt" | grep -vE 'onPermissionSelect|onActivityResult' | sort -u)
           ours=$(sed -n '/^class PopupsToBrowser/,$p' "$gen/MainActivity.kt" | grep -oE 'override fun [A-Za-z]+' | grep -vE 'onCreateWindow|shouldOverrideUrlLoading' | sort -u)

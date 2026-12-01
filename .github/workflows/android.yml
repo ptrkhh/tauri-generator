@@ -40,6 +40,8 @@ jobs:
           cargo test -p webwrap-apk -- --nocapture
           # The APK half of pack (G3); its other tests need the Windows templates.
           cargo test -p webwrap-pack --test generate_apk --test android_state -- --nocapture
+          # G4: the Android page bridge, against a fake Files.kt.
+          node android/template/src/android-bridge.test.mjs
 
       - name: Rewrite and sign (the spike example, then the generator)
         run: |
@@ -58,13 +60,20 @@ jobs:
           gen example.com "Example A" a.apk
           gen example.com "Example A" a2.apk
           gen example.org "Example B" b.apk
+          # G4: the photopea adapter, opened with files in the emulator.
+          target/release/webwrap-generate generate --url www.photopea.com --name Photopea --adapter photopea \
+            --out gen-out --icon docs/windows-runs/fixtures/photopea-red.png --android gen-state.json --no-exe \
+            --assoc .psd image/vnd.adobe.photoshop "Photoshop image"
+          cp gen-out/photopea.apk out/p.apk
+          echo "PKG_P=$(target/release/webwrap-generate inspect --input out/p.apk | jq -r .package)" | tee -a "$GITHUB_ENV"
+          node --input-type=module -e "import { makePsd } from './e2e/psd.mjs'; import { writeFileSync } from 'node:fs'; writeFileSync('small.psd', makePsd(64, 64)); writeFileSync('second.psd', makePsd(32, 32));"
           ls -l template.apk out
 
       - name: Static checks
         run: |
           set -o pipefail
           check() { grep -q "$1" <<<"$2" || { echo "FAIL: $3 lacks: $1"; exit 1; }; }
-          for apk in a a2 b a-otherkey; do
+          for apk in a a2 b a-otherkey p; do
             f=out/$apk.apk
             echo "::group::$apk"
             "$BUILD_TOOLS/apksigner" verify --verbose --print-certs --min-sdk-version 24 "$f" | tee verify.txt
@@ -90,6 +99,10 @@ jobs:
             esac
           done
           check "versionCode='2'" "$("$BUILD_TOOLS/aapt2" dump badging out/a2.apk)" a2
+          # G4: file managers type .psd as Android does, so the filter lists both.
+          manifest=$("$BUILD_TOOLS/aapt2" dump xmltree --file AndroidManifest.xml out/p.apk)
+          check '"image/x-photoshop"' "$manifest" p
+          check '"image/vnd.adobe.photoshop"' "$manifest" p
           # Plain ifs: bash -e ignores a failure inside && lists and after !.
           if ! cmp a.cert a2.cert || ! cmp a.cert b.cert; then echo "FAIL: one key, different signer certs"; exit 1; fi
           if cmp -s a.cert a-otherkey.cert; then echo "FAIL: the second key has the first key's cert"; exit 1; fi
@@ -108,7 +121,16 @@ jobs:
           arch: x86_64
           target: google_apis
           disable-animations: true
-          script: bash e2e/android-emulator.sh
+          script: |
+            bash e2e/android-emulator.sh
+            bash e2e/android-files.sh
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-files-e2e
+          path: files-out/
+          if-no-files-found: ignore
 
   # G4 step 1: what the Files app (DocumentsUI) grants with Open, and how fast
   # a 151 MB PSD crosses the WebView each way. Its APK is also the phone probe.

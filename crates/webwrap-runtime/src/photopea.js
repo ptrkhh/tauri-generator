@@ -5,8 +5,10 @@
 (() => {
   if (window.top !== window || location.origin !== 'https://tauri.localhost' || location.pathname !== '/photopea.html') return;
   const PHOTOPEA = __WEBWRAP_PHOTOPEA__;
-  const bridge = window.chrome?.webview;
+  // WebView2's own, or on Android the same surface over Files.kt (android-bridge.js).
+  const bridge = window.chrome?.webview ?? window.__webwrapBridge;
   if (!bridge) return;
+  const ANDROID = bridge === window.__webwrapBridge;
   // Page-to-app messages are JSON text posted as a string.
   const post = (message) => bridge.postMessage(JSON.stringify(message));
 
@@ -135,8 +137,9 @@
   /** token -> the save waiting for its buffer or its result. */
   const saves = new Map();
 
-  /** Hand `bytes` to the app to write to the token's file. */
-  const write = (token, bytes) =>
+  /** Hand `bytes` to the app to write to the token's file. On Android,
+   * token '' with a `name` asks where to save a copy. */
+  const write = (token, bytes, name) =>
     new Promise((resolve) => {
       const timer = setTimeout(() => resolve({ ok: false }), 600000);
       saves.set(token, {
@@ -146,7 +149,7 @@
           resolve(result);
         },
       });
-      post({ type: 'webwrap-save', token, size: bytes.byteLength });
+      post({ type: 'webwrap-save', token, size: bytes.byteLength, ...(name && { name }) });
     }).finally(() => saves.delete(token));
 
   /** Save the document File > Save was pressed on (`pressed`). */
@@ -178,8 +181,9 @@
     const bytes = replies.find((item) => item instanceof ArrayBuffer);
     if (head?.found > 1) return notice(`Not saved: two documents are named ${pressed.name}`);
     if (!head?.found || !bytes) return notice(`Not saved: ${label}`);
-    if (!bound) return download(bytes, label);
-    const result = await write(token, bytes);
+    // Android's WebView has no downloads: there the app asks where to save a copy.
+    if (!bound && !ANDROID) return download(bytes, label);
+    const result = await write(bound ? token : '', bytes, bound ? undefined : label);
     notice(result.ok ? `Saved ${label}` : `Not saved: ${label}`);
   }
 
