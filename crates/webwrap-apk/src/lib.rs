@@ -206,8 +206,21 @@ fn leaf(line: u32, tag: &str, attr: Attr) -> [Event; 2] {
     ]
 }
 
-/// One VIEW/SEND filter for a file association, as MainActivity's child.
-fn intent_filter(line: u32, mime_type: &str) -> Vec<Event> {
+/// Android's own MIME type for an extension, which file managers send
+/// (`image/x-photoshop` for `.psd`, measured in G4). Never
+/// `application/octet-stream`: a filter for it would take every untyped file.
+fn android_mime(extension: &str) -> Option<&'static str> {
+    let extension = extension.trim_start_matches('.').to_ascii_lowercase();
+    include_str!("android-mime.types")
+        .lines()
+        .filter_map(|line| line.split_once(' '))
+        .find_map(|(e, mime)| (e == extension).then_some(mime))
+        .filter(|mime| *mime != "application/octet-stream")
+}
+
+/// One VIEW/SEND filter for a file association, as MainActivity's child:
+/// the association's MIME type, and Android's for its extension if other.
+fn intent_filter(line: u32, assoc: &Assoc) -> Vec<Event> {
     let name = |v: &str| android("name", NAME, Value::Str(v.into()));
     let mut events = vec![Event::Start {
         line,
@@ -222,11 +235,15 @@ fn intent_filter(line: u32, mime_type: &str) -> Vec<Event> {
         "category",
         name("android.intent.category.DEFAULT"),
     ));
-    events.extend(leaf(
-        line,
-        "data",
-        android("mimeType", MIME_TYPE, Value::Str(mime_type.into())),
-    ));
+    let mut mime_types = vec![assoc.mime_type.as_str()];
+    mime_types.extend(android_mime(&assoc.extension).filter(|m| *m != assoc.mime_type));
+    for mime_type in mime_types {
+        events.extend(leaf(
+            line,
+            "data",
+            android("mimeType", MIME_TYPE, Value::Str(mime_type.into())),
+        ));
+    }
     events.push(Event::End {
         line,
         ns: None,
@@ -289,7 +306,7 @@ pub fn edit_manifest(xml: &[u8], edit: &Edit) -> Result<Vec<u8>, String> {
     let filters: Vec<Event> = edit
         .associations
         .iter()
-        .flat_map(|a| intent_filter(line, &a.mime_type))
+        .flat_map(|a| intent_filter(line, a))
         .collect();
     events.splice(at + 1..at + 1, filters);
     Ok(axml::encode(&events))
@@ -310,7 +327,7 @@ mod tests {
             version_code: 7,
             version_name: "1.2.3".into(),
             associations: vec![Assoc {
-                extension: "psd".into(),
+                extension: ".psd".into(),
                 mime_type: "image/vnd.adobe.photoshop".into(),
                 description: "Photoshop image".into(),
             }],
@@ -386,7 +403,10 @@ mod tests {
         );
         assert_eq!(
             attr(&events, "data", Some(MIME_TYPE), "mimeType"),
-            [&Value::Str("image/vnd.adobe.photoshop".into())]
+            [
+                &Value::Str("image/vnd.adobe.photoshop".into()),
+                &Value::Str("image/x-photoshop".into())
+            ]
         );
         // The new filter is MainActivity's first child; the launcher filter stays.
         let main = events
@@ -403,7 +423,7 @@ mod tests {
             assert!(actions.contains(&&Value::Str(want.into())), "{want}");
         }
         // Every element and its other attributes survive.
-        assert_eq!(events.len(), before.len() + 10);
+        assert_eq!(events.len(), before.len() + 12);
     }
 
     #[test]
@@ -412,6 +432,14 @@ mod tests {
             assert!(!valid_application_id(id), "{id}");
         }
         assert!(valid_application_id("app.webwrap.a0123456789abcdef"));
+    }
+
+    #[test]
+    fn knows_android_mime_types() {
+        assert_eq!(android_mime(".PSD"), Some("image/x-photoshop"));
+        assert_eq!(android_mime("png"), Some("image/png"));
+        assert_eq!(android_mime(".excalidraw"), None);
+        assert_eq!(android_mime(".bin"), None);
     }
 
     /// The real template, when CI (or a local run) points at it:

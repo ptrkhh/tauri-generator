@@ -11,7 +11,8 @@
 (() => {
   const trusted = __WEBWRAP_TRUSTED__;
   if (window.top !== window || !trusted.includes(location.origin)) return;
-  const bridge = window.chrome?.webview;
+  // WebView2's own, or on Android the same surface over Files.kt (android-bridge.js).
+  const bridge = window.chrome?.webview ?? window.__webwrapBridge;
   if (!bridge) return;
   // Page-to-app messages are JSON text posted as a string.
   const post = (message) => bridge.postMessage(JSON.stringify(message));

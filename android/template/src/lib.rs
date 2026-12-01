@@ -5,12 +5,18 @@
 //! assets, checks the spec belongs to this package, then loads the site
 //! under the navigation policy the Windows runtime uses. Pop-ups go to the
 //! browser from `MainActivity.kt`. Isolation comes from the application ID.
+//!
+//! Files (G4): `Files.kt` receives them and saves them back; the Windows
+//! adapters' page scripts run unchanged over `android-bridge.js`. Photopea
+//! opens in the Windows shell page, any other site directly with the
+//! generic script.
 
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::OnceLock;
 
 use tauri::webview::PageLoadEvent;
 use tauri::{Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
-use webwrap_spec::{nav_verdict, NavEvent};
+use webwrap_spec::{nav_verdict, Adapter, AppSpec, NavEvent};
 
 /// Where `use_https_scheme` serves the bundled page on Android.
 const BUNDLED: &str = "https://tauri.localhost/index.html";
@@ -19,13 +25,62 @@ const BUNDLED: &str = "https://tauri.localhost/index.html";
 /// off limits, so the site cannot navigate to the app's own pages and IPC.
 static SITE_OPENED: AtomicBool = AtomicBool::new(false);
 
-/// Set when the bundled page first finishes loading and the start begins.
-static STARTED: AtomicBool = AtomicBool::new(false);
+/// The Photopea adapter's shell, the one bundled page the site may use.
+const SHELL: &str = "https://tauri.localhost/photopea.html";
+static SHELL_OPEN: AtomicBool = AtomicBool::new(false);
+
+/// The origins whose main frames may use files; set before the site opens.
+static FILE_ORIGINS: OnceLock<Vec<String>> = OnceLock::new();
 
 fn allow_navigation(url: &Url) -> bool {
     match url.host_str() {
-        Some("tauri.localhost" | "ipc.localhost") => !SITE_OPENED.load(Ordering::SeqCst),
+        Some("tauri.localhost" | "ipc.localhost") => {
+            !SITE_OPENED.load(Ordering::SeqCst)
+                || (SHELL_OPEN.load(Ordering::SeqCst) && url.as_str() == SHELL)
+        }
         _ => nav_verdict(url.as_str(), NavEvent::TopLevel).is_allow(),
+    }
+}
+
+/// What the app opens, and the file plumbing for it (D3, D4 on Android).
+struct Plan {
+    url: Url,
+    /// Runs first in main frames on `origins`.
+    script: String,
+    origins: Vec<String>,
+    /// `photopea` (opens, saves, picks) or `generic` (opens only).
+    mode: &'static str,
+}
+
+fn plan(spec: &AppSpec) -> Plan {
+    let bridge = include_str!("android-bridge.js");
+    let site: Url = spec
+        .launch_url
+        .parse()
+        .expect("launchUrl was validated as a URL");
+    if spec.adapter == Adapter::Photopea {
+        let photopea = serde_json::json!({
+            "url": spec.launch_url,
+            "origin": site.origin().ascii_serialization(),
+        });
+        let shell = include_str!("../../../crates/webwrap-runtime/src/photopea.js")
+            .replace("__WEBWRAP_PHOTOPEA__", &photopea.to_string());
+        return Plan {
+            url: SHELL.parse().expect("a fixed, valid URL"),
+            script: format!("{bridge}\n{shell}"),
+            origins: vec!["https://tauri.localhost".into()],
+            mode: "photopea",
+        };
+    }
+    // vscode.dev has no Android adapter (a base design non-goal): generic.
+    let trusted = serde_json::to_string(&spec.trusted_origins).expect("strings serialize");
+    let generic = include_str!("../../../crates/webwrap-runtime/src/generic.js")
+        .replace("__WEBWRAP_TRUSTED__", &trusted);
+    Plan {
+        url: site,
+        script: format!("{bridge}\n{generic}"),
+        origins: spec.trusted_origins.clone(),
+        mode: "generic",
     }
 }
 
@@ -72,15 +127,27 @@ pub fn run() {
                     allow
                 })
                 .on_page_load(|window, payload| {
-                    if payload.event() != PageLoadEvent::Finished {
+                    if payload.event() == PageLoadEvent::Started {
+                        // Gate 8: off the trusted origins, files are closed.
+                        let origin = payload.url().origin().ascii_serialization();
+                        if FILE_ORIGINS.get().is_some_and(|o| !o.contains(&origin)) {
+                            #[cfg(target_os = "android")]
+                            android::revoke_files(&window);
+                        }
                         return;
                     }
                     log(&format!("loaded {}", payload.url()));
                     // Start once the bundled page has loaded: a navigation
                     // to the site or to the error message, sent while that
-                    // first load was still running, was lost on a run.
-                    if payload.url().host_str() == Some("tauri.localhost")
-                        && !STARTED.swap(true, Ordering::SeqCst)
+                    // first load was still running, was lost on a run. Every
+                    // such load starts, not only the first: Android recreates
+                    // the activity, and its WebView, after Back at the root on
+                    // API 24-30. The error page (a fragment) and the Photopea
+                    // shell are not the bundled page.
+                    let url = payload.url();
+                    if url.host_str() == Some("tauri.localhost")
+                        && url.fragment().is_none()
+                        && url.as_str() != SHELL
                     {
                         #[cfg(target_os = "android")]
                         android::start(window);
@@ -102,7 +169,7 @@ mod android {
     use tauri::WebviewWindow;
     use webwrap_spec::{android_application_id, AppSpec, MAX_SPEC_BYTES};
 
-    use super::{log, show_error};
+    use super::{log, show_error, Plan};
 
     const ASSET: &str = "webwrap-spec.json";
 
@@ -118,12 +185,19 @@ mod android {
                 match read.and_then(|(bytes, package)| check(&bytes, &package)) {
                     Ok(spec) => {
                         log(&format!("spec-ok {}", spec.app_id));
-                        super::SITE_OPENED.store(true, std::sync::atomic::Ordering::SeqCst);
-                        let url = spec
-                            .launch_url
-                            .parse()
-                            .expect("launchUrl was validated as a URL");
-                        if let Err(error) = target.navigate(url) {
+                        let plan = super::plan(&spec);
+                        // Without files the site still opens.
+                        if let Err(error) = enable_files(env, activity, &plan) {
+                            log(&format!("files-off {error}"));
+                            if env.exception_check().unwrap_or(false) {
+                                let _ = env.exception_clear();
+                            }
+                        }
+                        let _ = super::FILE_ORIGINS.set(plan.origins);
+                        let ordering = std::sync::atomic::Ordering::SeqCst;
+                        super::SHELL_OPEN.store(plan.mode == "photopea", ordering);
+                        super::SITE_OPENED.store(true, ordering);
+                        if let Err(error) = target.navigate(plan.url) {
                             show_error(&target, &format!("the site could not be opened: {error}"));
                         }
                     }
@@ -140,6 +214,37 @@ mod android {
                 &format!("the configuration could not be read: {error}"),
             );
         }
+    }
+
+    /// Hand the plan's script and origins to `MainActivity.enableFiles`.
+    fn enable_files(env: &mut JNIEnv, activity: &JObject, plan: &Plan) -> Result<(), String> {
+        let script = env.new_string(&plan.script).map_err(fail("files"))?;
+        let origins = env
+            .new_string(plan.origins.join("\n"))
+            .map_err(fail("files"))?;
+        let mode = env.new_string(plan.mode).map_err(fail("files"))?;
+        env.call_method(
+            activity,
+            "enableFiles",
+            "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V",
+            &[(&script).into(), (&origins).into(), (&mode).into()],
+        )
+        .map_err(fail("files"))?;
+        Ok(())
+    }
+
+    /// `MainActivity.revokeFiles`, on the WebView's thread.
+    pub fn revoke_files(window: &WebviewWindow) {
+        let _ = window.with_webview(|webview| {
+            webview.jni_handle().exec(|env, activity, _| {
+                if env
+                    .call_method(activity, "revokeFiles", "()V", &[])
+                    .is_err()
+                {
+                    let _ = env.exception_clear();
+                }
+            })
+        });
     }
 
     /// The spec must validate and belong to this package, so a spec copied

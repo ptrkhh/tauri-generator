@@ -198,6 +198,13 @@ Gates 1 (APK half), 3, 9 and 10.
 
 ## G4 Files: branch `feat/android-files`
 
+**Built and CI-checked 2026-12-01.** Evidence: [`../../evidence/2026-12-01-android-files.md`](../../evidence/2026-12-01-android-files.md). G closes when the phone checks Z7 and Z8 pass. It differs from the plan below in four ways:
+
+- **Step 1 measured a go on the emulator:** the Files app grants write, and `"wt"` works. It also found that Android types `.psd` as `image/x-photoshop`, so association filters list Android's type too. No `pathPattern` filter was needed.
+- **No URI scheme for opening.** Bytes cross as acknowledged `ArrayBuffer` chunks both ways, because a site's service worker would hide a fetch from `shouldInterceptRequest`.
+- **Tokens live in `Files.kt`, not `webwrap-bridge`,** under D1's rules.
+- **Generic sites get tier 3 only:** Android's WebView has no File System Access API.
+
 The Android half of gate 4. vscode.dev on Android stays best effort (base design non-goal).
 
 ### Decisions made here
