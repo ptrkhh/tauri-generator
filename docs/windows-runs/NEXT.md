@@ -137,7 +137,7 @@ These use the Documents folder from step 5. Make `scene.excalidraw` there, as UT
 
 Close every app afterwards. Delete the Documents folder from step 5.
 
-**G: Android, on my phone (G2, G3, and G4's probe).** The generator window now also writes `<slug>.apk`. I move each APK to the phone myself (USB, a cloud drive, or a message to myself); ask me which, and tell me exactly which file to move. On the phone, Android asks once to allow installing from that app (unknown sources): ask me to allow it, and to read out any Play Protect warning word for word.
+**G: Android, on my phone (G2, G3 and G4).** The generator window now also writes `<slug>.apk`. I move each APK to the phone myself (USB, a cloud drive, or a message to myself); ask me which, and tell me exactly which file to move. On the phone, Android asks once to allow installing from that app (unknown sources): ask me to allow it, and to read out any Play Protect warning word for word.
 
 - **Z1. Generate and install.** In `tauri_generator-<arch>.exe`, generate `www.photopea.com` and `excalidraw.com` into a new folder `%TEMP%\webwrap-run-<timestamp>\android` (the folder picker). Expected: each result lists `<slug>.apk: created (Android version 1)` beside the two exe files. Ask me to install `photopea.apk` from the phone's file manager. Expected: it installs, its icon is Photopea's (rounded or circled by the launcher), and it opens Photopea.
 - **Z2. Side by side (gate 2).** Ask me to install `excalidraw.apk` too. Expected: both apps on the phone, each opening its own site.
@@ -149,6 +149,12 @@ Close every app afterwards. Delete the Documents folder from step 5.
   1. Ask me to long-press the copy, choose **Open with** (or open it and pick an app), and choose **WebWrap probe**. Ask me to tap **Open timing**, then **Save test**, then read out or screenshot the whole screen.
   2. Ask me to do the same through **Share** › **WebWrap probe**.
   Expected: nothing; this records what each one does. The values that matter are `from`, `intentType`, `flagWrite`, `canWrite`, the open and save lines, and any error.
+- **Z8. Photopea opens and saves files on the phone (G4, gate 4).** Use the `photopea.apk` from Z1 (built from G4 or later). Put a copy of a real `.psd` on the phone.
+  1. Ask me to open the copy from the phone's file manager with **Open with** › **Photopea**. Expected: Photopea opens it, and a notice says `Opened <name>`.
+  2. Ask me to add a layer, then **File › Save**. Expected: `Saved <name>`, no download, and no question. In the file manager the file's time changed; opening it again shows the new layer.
+  3. Ask me to leave Photopea open, go back to the file manager, and open a second `.psd` with **Photopea**. Expected: it opens in the running app as another tab.
+  4. Ask me to send a `.psd` with **Share** › **Photopea**, edit it, and save. Expected: either it saves back, or a box says it was opened read-only and offers **Save a copy…**, which lets me pick where (never a silent success).
+  5. Ask me to use Photopea's **File › Open**. Expected: Android's file picker; the chosen file opens, and File › Save writes back to it.
 
 ## 3. Extra results to record
 
@@ -164,4 +170,5 @@ Close every app afterwards. Delete the Documents folder from step 5.
 - For Q and R, any permission prompt, word for word.
 - For S, which box appeared.
 - For Z7: each file manager's name and version, and the probe's screen for Open with and for Share.
+- For Z8: the file's size, the seconds until it opened and until it saved, and any box Android or the app showed, word for word.
 - For Z1-Z6: the phone's model and Android version, how the APKs reached it, any warning Android or Play Protect showed (word for word), and the versions App info showed.
