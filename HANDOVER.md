@@ -248,7 +248,7 @@ Evidence: [`docs/evidence/2026-12-01-android-generator.md`](docs/evidence/2026-1
   - the floor comes from the folder's APK (`apk_floor`) or from the version the user types, which Android's App info shows, since `versionName` is the code.
 - **Embedding.** `WEBWRAP_TEMPLATE_APK` names the template for both generators' builds and for pack's and webwrap-apk's tests. `android-template.yml` is a reusable workflow that `android.yml` and `windows.yml` both call.
 - **Reading APKs from output folders** goes through `webwrap_apk::inspect`, which verifies first and is bounded. `webwrap-generate inspect --input x.apk` uses it.
-- **Local Windows builds of the generator** need clang-cl, which `cargo xwin` lacks here, for aws-lc-sys and ring. CI is the compiler for it.
+- **Local Windows builds** work in WSL with `cargo xwin` once clang-cl is on the path, which aws-lc-sys and ring need. Since 2026-12-01: `clang-18`, `lld-18` and `llvm-18` are installed, and `~/.local/bin` links `clang-cl` to `/usr/lib/llvm-18/bin/clang`, and `lld-link`, `llvm-lib`, `llvm-rc` and `llvm-dlltool` to their `llvm-18` tools. `cargo xwin build --release -p webwrap-generator --target x86_64-pc-windows-msvc` then builds in about 4 minutes. Without `WEBWRAP_TEMPLATE_*` its templates are empty and generating refuses, so the generator the user runs still comes from CI.
 
 ### Sub-project G4, built 2026-12-01
 
