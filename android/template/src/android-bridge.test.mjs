@@ -3,12 +3,52 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
+const src = readFileSync(new URL('./android-bridge.js', import.meta.url), 'utf8');
+
+// A link: `download` undefined means no download attribute.
+class FakeTarget {
+  dispatchEvent(event) {
+    this.dispatched = event.type;
+    return true;
+  }
+}
+class FakeAnchor extends FakeTarget {
+  constructor(href, download, isConnected = false) {
+    super();
+    Object.assign(this, { href, download, isConnected });
+  }
+  hasAttribute(name) {
+    return name === 'download' && this.download !== undefined;
+  }
+  click() {
+    this.clicked = true;
+  }
+  closest() {
+    return this;
+  }
+}
+/** url -> the bytes fetch answers with. */
+const bodies = new Map();
+/** A window with what the bridge uses, its own link class, the bridge run in it. */
+const load = (extra) => {
+  const win = {
+    HTMLAnchorElement: class extends FakeAnchor {},
+    EventTarget: FakeTarget,
+    location: { ancestorOrigins: [] },
+    clicks: [],
+    addEventListener: (type, listener, capture) => type === 'click' && capture && win.clicks.push(listener),
+    fetch: async (url) => ({ arrayBuffer: async () => bodies.get(url).slice(0) }),
+    ...extra,
+  };
+  win.top ??= win;
+  // Same realm, so `instanceof ArrayBuffer` holds as in the WebView.
+  new Function('window', src)(win);
+  return win;
+};
+
 const sent = [];
 const port = { postMessage: (message) => sent.push(message) };
-const window = { __webwrap: port };
-window.top = window;
-// Same realm, so `instanceof ArrayBuffer` holds as in the WebView.
-new Function('window', readFileSync(new URL('./android-bridge.js', import.meta.url), 'utf8'))(window);
+const window = load({ __webwrap: port });
 const bridge = window.__webwrapBridge;
 const fromApp = (data) => port.onmessage({ data });
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -70,4 +110,78 @@ const messages = [];
 bridge.addEventListener('message', (event) => messages.push(event.data));
 fromApp(JSON.stringify({ type: 'webwrap-save-result', token: 't1', ok: true }));
 assert.deepEqual(messages, [{ type: 'webwrap-save-result', token: 't1', ok: true }]);
+sent.length = 0;
+
+// ---- Downloads: blob: and data: links go to the app, one at a time ----------
+bodies.set('blob:https://site/1', new Uint8Array([7, 8, 9]).buffer);
+bodies.set('data:,hi', new Uint8Array([104, 105]).buffer);
+const link = (href, download, connected) => new window.HTMLAnchorElement(href, download, connected);
+
+// A link never added to the page, clicked by script: caught, not followed.
+const first = link('blob:https://site/1', 'a.png');
+first.click();
+assert.equal(first.clicked, undefined);
+await tick();
+assert.deepEqual(JSON.parse(sent.shift()), { type: 'webwrap-download', size: 3, name: 'a.png' });
+// Another, dispatched: it waits for the first.
+const second = link('data:,hi', '');
+assert.equal(second.dispatchEvent({ type: 'click' }), false);
+assert.equal(second.dispatched, undefined);
+await tick();
+assert.equal(sent.length, 0);
+// The app answers the first: its bytes go in acknowledged chunks, then the commit.
+fromApp(JSON.stringify({ type: 'webwrap-save-buffer', token: 'download', save: 21, size: 3 }));
+await tick();
+assert.deepEqual([...new Uint8Array(sent.shift())], [7, 8, 9]);
+fromApp(JSON.stringify({ type: 'webwrap-save-ack', ok: true }));
+await tick();
+assert.deepEqual(JSON.parse(sent.shift()), { type: 'webwrap-save-commit', token: 'download', save: 21 });
+// Its result is the bridge's own, not the page's; then the second goes.
+fromApp(JSON.stringify({ type: 'webwrap-save-result', token: 'download', ok: true }));
+await tick();
+assert.equal(messages.length, 1);
+assert.deepEqual(JSON.parse(sent.shift()), { type: 'webwrap-download', size: 2, name: 'download' });
+fromApp(JSON.stringify({ type: 'webwrap-save-result', token: 'download', ok: false }));
+
+// A link in the page: its click is caught and its default prevented.
+let prevented = false;
+window.clicks[0]({ target: link('blob:https://site/1', 'b.png', true), preventDefault: () => (prevented = true) });
+assert.ok(prevented);
+await tick();
+assert.deepEqual(JSON.parse(sent.shift()), { type: 'webwrap-download', size: 3, name: 'b.png' });
+fromApp(JSON.stringify({ type: 'webwrap-save-result', token: 'download', ok: false }));
+
+// Anything else is the page's: a link with no download attribute, a web
+// download, another event.
+const plain = link('blob:https://site/1');
+plain.click();
+const web = link('https://site/f.zip', 'f.zip');
+web.click();
+const focus = link('data:,hi', 'x');
+focus.dispatchEvent({ type: 'focus' });
+assert.ok(plain.clicked && web.clicked);
+assert.equal(focus.dispatched, 'focus');
+await tick();
+assert.equal(sent.length, 0);
+
+// Photopea's frame in the shell page hands its downloads to the shell.
+const posted = [];
+const frame = load({
+  top: {},
+  parent: { postMessage: (...args) => posted.push(args) },
+  location: { ancestorOrigins: ['https://tauri.localhost'] },
+});
+assert.equal(frame.__webwrapBridge, undefined);
+new frame.HTMLAnchorElement('blob:https://site/1', 'c.png').click();
+await tick();
+assert.equal(posted.length, 1);
+const [message, target, transfer] = posted[0];
+assert.equal(target, 'https://tauri.localhost');
+assert.deepEqual({ ...message, bytes: [...new Uint8Array(message.bytes)] }, { type: 'webwrap-download', name: 'c.png', bytes: [7, 8, 9] });
+assert.deepEqual(transfer, [message.bytes]);
+// A frame in any other page is left alone.
+const other = load({ top: {}, parent: {}, location: { ancestorOrigins: ['https://elsewhere.example'] } });
+const kept = new other.HTMLAnchorElement('blob:https://site/1', 'd.png');
+kept.click();
+assert.ok(kept.clicked);
 console.log('android-bridge.js: all checks passed');

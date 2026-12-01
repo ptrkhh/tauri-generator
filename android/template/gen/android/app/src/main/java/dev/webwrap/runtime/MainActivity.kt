@@ -53,8 +53,9 @@ class MainActivity : TauriActivity() {
   }
 
   /** From the runtime (lib.rs), once the spec is checked and before the page opens. */
-  fun enableFiles(script: String, origins: String, mode: String) {
-    webView?.let { files.enable(it, script, origins.split('\n'), mode) }
+  fun enableFiles(script: String, origins: String, frames: String, mode: String) {
+    val lines = { text: String -> text.split('\n').filter(String::isNotEmpty) }
+    webView?.let { files.enable(it, script, lines(origins), lines(frames), mode) }
   }
 
   /** From the runtime: the top level left the trusted origins. */
@@ -66,6 +67,14 @@ class MainActivity : TauriActivity() {
   // keep Android's default: they load in place, under the navigation policy.
   override fun onWebViewCreate(webView: WebView) {
     this.webView = webView
+    // Android's WebView has no downloads. blob: and data: links are caught
+    // in the page (android-bridge.js); a download from the web goes to the
+    // browser, which has its own downloads.
+    webView.setDownloadListener { url, _, _, _, _ ->
+      val uri = Uri.parse(url)
+      if (uri.scheme == "https" || uri.scheme == "http") openInBrowser(this, uri)
+      else Log.i("webwrap", "download-dropped ${uri.scheme}")
+    }
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
     webView.post {
       val wry = webView.webChromeClient ?: return@post

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # G4 emulator checks (docs/superpowers/plans/2026-11-29-android-apk.md): files
-# opened from the Files app (DocumentsUI) reach the site, and Photopea's save
-# writes back through the content resolver. Run by the android workflow after
+# opened from the Files app (DocumentsUI) reach the site, Photopea's save
+# writes back through the content resolver, and a download (Photopea's
+# export) is saved where Android's picker points. Run by the android workflow after
 # android-emulator.sh, with out/p.apk (the photopea adapter) and A (generic,
 # example.com) installed, and small.psd and second.psd made.
 set -euo pipefail
@@ -99,5 +100,24 @@ open_with second.psd Photopea
 logged 'delivered second.psd' 'second.psd reached the running Photopea app'
 [ "$(adb shell pidof "$PKG_P" | tr -d '\r')" = "$pid" ] || { echo "FAIL: the app restarted"; exit 1; }
 echo "ok: same process, $pid"
+
+echo "== a download: Photopea's File > Export as > PNG, saved with Android's picker"
+adb logcat -c
+tap_text File || { echo "FAIL: no File menu"; exit 1; }
+tap_text 'Export as' || { echo "FAIL: no Export as in the File menu"; exit 1; }
+tap_text PNG || { echo "FAIL: no PNG under Export as"; exit 1; }
+sleep 2
+adb exec-out screencap -p > files-out/export.png
+tap_text Save || { echo "FAIL: no Save in Photopea's export window"; exit 1; }
+logged 'download [^ ]+[.]png' "the export reached the app as a download"
+sleep 2
+adb exec-out screencap -p > files-out/picker.png
+tap_text '(Save|SAVE)' || { echo "FAIL: no Save in Android's picker"; exit 1; }
+logged 'saved [^ ]+[.]png' 'the app wrote it where the picker pointed'
+png=$(adb shell ls "$DIR" | tr -d '\r' | grep '[.]png$' | head -1)
+[ -n "$png" ] || { echo "FAIL: no PNG in $DIR"; adb shell ls -R /sdcard | grep '[.]png' || true; exit 1; }
+magic=$(adb exec-out head -c 4 "$DIR/$png" | od -An -tx1 | tr -d ' \n')
+[ "$magic" = 89504e47 ] || { echo "FAIL: $png is not a PNG: $magic"; exit 1; }
+echo "ok: $png saved in $DIR, a PNG"
 
 echo "all file checks passed"
