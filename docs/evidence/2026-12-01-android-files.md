@@ -4,11 +4,11 @@ Date: 2026-12-01. Branch `feat/android-files`. Spec: `docs/superpowers/specs/202
 
 **What it closes, from CI and the emulator:** the Android half of gate 4 as far as an emulator can show it. A PSD opened from the Files app reaches live Photopea, and Photopea's own save writes it back over the original. A second file reaches the running app. A site with no way to take a file is detected.
 
-**What it does not prove:** the phone. Z7 (the probe, per file manager) and the Open with and save checks on a real phone are queued in `docs/windows-runs/NEXT.md`. G closes when they pass.
+**What it does not prove:** that the app itself opens and saves on a phone. Z7, the probe, ran on the user's tablet (section 1). The Open with and save checks there (Z8) are queued in `docs/windows-runs/NEXT.md`, and G closes when they pass.
 
 ## 1. Step 1: the measurement
 
-`spikes/android-files-probe` is a 1.3 MB app that opens any file (VIEW and SEND for `*/*`), shows what it was granted, and times both transports. CI's `files-probe` job opens a 151 MB PSD from the emulator's Files app (`com.google.android.documentsui`, API 35, WebView 124) by tapping it, as a person would (run 46561050603):
+`spikes/android-files-probe` (deleted once Z7 was recorded; it is in history at `9089943`) was a 1.3 MB app that opens any file (VIEW and SEND for `*/*`), shows what it was granted, and times both transports. CI's `files-probe` job opens a 151 MB PSD from the emulator's Files app (`com.google.android.documentsui`, API 35, WebView 124) by tapping it, as a person would (run 46561050603):
 
 | Measured | Result |
 | --- | --- |
@@ -19,7 +19,27 @@ Date: 2026-12-01. Branch `feat/android-files`. Spec: `docs/superpowers/specs/202
 | Save: the page posting 4 MiB `ArrayBuffer` chunks through a `WebMessageListener`, each acknowledged, into `openOutputStream(uri, "wt")` | 1.71 s natively, 1.85 s in the page; the app's peak 124 MB |
 | The saved file | the same bytes (SHA-256 equal), and its modification time moved, so it was really written |
 
-**Verdict: go.** The Files app grants write, `"wt"` works, and 151 MB crosses each way in seconds without large heaps. The phone half (Z7) checks other file managers.
+**Verdict: go.** The Files app grants write, `"wt"` works, and 151 MB crosses each way in seconds without large heaps.
+
+**On the phone (Z7, 2026-12-01).** The user ran the probe on a Samsung Galaxy Tab S9+ (SM-X810, API 36, WebView 158.0.8127.92), with a 69,509,748-byte PSD in the file manager `com.droid.wayfinder`. They used **Open with** first, then **Share**:
+
+| Measured | Open with (`VIEW`) | Share (`SEND`) |
+| --- | --- | --- |
+| URI | `content://com.droid.wayfinder.fileprovider/external/Download/…/MockUp_2.psd`: a `FileProvider` URI, not a document URI | same |
+| MIME type sent and resolved | `image/x-photoshop` | same |
+| Write granted by the intent (`flagWrite`) | **yes** | **no** |
+| `canWrite` | true | true, but only because the earlier grant still applied. The probe is `singleTask`, so both intents reached one activity, which keeps the write grant it got from Open with |
+| Provider columns | `_display_name`, `_size`, `mime_type`, `last_modified`, `flags` 2 (write supported) | same |
+| Open: fetch | 2.51 s (26 MB/s); the app 141 MB | 2.30 s (29 MB/s); the app 148 MB |
+| Save: 4 MiB chunks into `"wt"` | 0.38 s natively, 0.41 s in the page; peak 158 MB | 0.42 s natively, 0.44 s in the page; peak 169 MB |
+
+Open with's save really wrote the file: `last_modified` had moved by the Share run, 70 s later.
+
+**What Z7 changes: nothing.**
+- Open with grants write, so the app saves back over the original.
+- Share alone grants read only, so the app offers **Save a copy…** (Z8 step 4 accepts either outcome).
+- The phone also types `.psd` as `image/x-photoshop`, so the second association filter matters there too.
+- The runtime decides from the grant, not from which file manager sent the file. A file manager not measured here (Samsung's My Files, Files by Google) can at worst grant read only, which also ends in **Save a copy…**.
 
 **Two design consequences:**
 

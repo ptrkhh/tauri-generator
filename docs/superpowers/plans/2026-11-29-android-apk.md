@@ -198,7 +198,7 @@ Gates 1 (APK half), 3, 9 and 10.
 
 ## G4 Files: branch `feat/android-files`
 
-**Built and CI-checked 2026-12-01.** Evidence: [`../../evidence/2026-12-01-android-files.md`](../../evidence/2026-12-01-android-files.md). G closes when the phone checks Z7 and Z8 pass. It differs from the plan below in four ways:
+**Built and CI-checked 2026-12-01.** Evidence: [`../../evidence/2026-12-01-android-files.md`](../../evidence/2026-12-01-android-files.md). Z7 ran on the user's tablet: Open with grants write, and Share grants read only. G closes when Z8 passes. It differs from the plan below in four ways:
 
 - **Step 1 measured a go on the emulator:** the Files app grants write, and `"wt"` works. It also found that Android types `.psd` as `image/x-photoshop`, so association filters list Android's type too. No `pathPattern` filter was needed.
 - **No URI scheme for opening.** Bytes cross as acknowledged `ArrayBuffer` chunks both ways, because a site's service worker would hide a fetch from `shouldInterceptRequest`.

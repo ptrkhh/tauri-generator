@@ -137,7 +137,7 @@ These use the Documents folder from step 5. Make `scene.excalidraw` there, as UT
 
 Close every app afterwards. Delete the Documents folder from step 5.
 
-**G: Android, on my phone (G2, G3 and G4).** The generator window now also writes `<slug>.apk`. I move each APK to the phone myself (USB, a cloud drive, or a message to myself); ask me which, and tell me exactly which file to move. On the phone, Android asks once to allow installing from that app (unknown sources): ask me to allow it, and to read out any Play Protect warning word for word.
+**G: Android, on my phone (G2, G3 and G4).** Z7, the file probe, is done (recorded in `docs/evidence/2026-12-01-android-files.md`, section 1). The generator window now also writes `<slug>.apk`. I move each APK to the phone myself (USB, a cloud drive, or a message to myself); ask me which, and tell me exactly which file to move. On the phone, Android asks once to allow installing from that app (unknown sources): ask me to allow it, and to read out any Play Protect warning word for word.
 
 - **Z1. Generate and install.** In `tauri_generator-<arch>.exe`, generate `www.photopea.com` and `excalidraw.com` into a new folder `%TEMP%\webwrap-run-<timestamp>\android` (the folder picker). Expected: each result lists `<slug>.apk: created (Android version 1)` beside the two exe files. Ask me to install `photopea.apk` from the phone's file manager. Expected: it installs, its icon is Photopea's (rounded or circled by the launcher), and it opens Photopea.
 - **Z2. Side by side (gate 2).** Ask me to install `excalidraw.apk` too. Expected: both apps on the phone, each opening its own site.
@@ -145,10 +145,6 @@ Close every app afterwards. Delete the Documents folder from step 5.
 - **Z4. Isolated state (gate 2).** Generate `github.com` and `github.com/login` (two addresses, so two apps) into a new folder, and ask me to install both. Ask me to sign in to GitHub in one. Expected: the other still shows GitHub signed out.
 - **Z5. Pop-ups go to the browser.** In the Excalidraw app, ask me to open its menu and tap a link that opens in a new tab (such as GitHub or Discord). Expected: it opens in the phone's browser, not in the app.
 - **Z6. Back up, restore, and the version prompt (gate 10).** In the generator, ask me to press **Back up…** and save into the work folder, then **Restore…** with that file (answer **OK** to the question). Generate `excalidraw.com` into a new empty folder. Expected: the two exe files, and a prompt for the Android version instead of the APK. Ask me to read the version from Settings › Apps › Excalidraw on the phone and enter it. Expected: `excalidraw.apk: created (Android version <that + 1>)`, and it installs over the app as an update.
-- **Z7. What the phone's file managers grant (G4 step 1).** Ask me to install `webwrap-probe.apk` (the G4 probe from CI's `files-probe` artifact; also at `D:\webwrap-phone\webwrap-probe.apk`). Copy any `.psd` (or another file, if there is none) to the phone, and make a second copy of it: Save test rewrites a file with its own bytes. For each file manager on the phone (the maker's own, and Files by Google if installed):
-  1. Ask me to long-press the copy, choose **Open with** (or open it and pick an app), and choose **WebWrap probe**. Ask me to tap **Open timing**, then **Save test**, then read out or screenshot the whole screen.
-  2. Ask me to do the same through **Share** › **WebWrap probe**.
-  Expected: nothing; this records what each one does. The values that matter are `from`, `intentType`, `flagWrite`, `canWrite`, the open and save lines, and any error.
 - **Z8. Photopea opens and saves files on the phone (G4, gate 4).** Use the `photopea.apk` from Z1 (built from G4 or later). Put a copy of a real `.psd` on the phone.
   1. Ask me to open the copy from the phone's file manager with **Open with** › **Photopea**. Expected: Photopea opens it, and a notice says `Opened <name>`.
   2. Ask me to add a layer, then **File › Save**. Expected: `Saved <name>`, no download, and no question. In the file manager the file's time changed; opening it again shows the new layer.
@@ -169,6 +165,5 @@ Close every app afterwards. Delete the Documents folder from step 5.
 - For M and N, whether the keyboard shortcuts worked or the menu was needed.
 - For Q and R, any permission prompt, word for word.
 - For S, which box appeared.
-- For Z7: each file manager's name and version, and the probe's screen for Open with and for Share.
 - For Z8: the file's size, the seconds until it opened and until it saved, and any box Android or the app showed, word for word.
 - For Z1-Z6: the phone's model and Android version, how the APKs reached it, any warning Android or Play Protect showed (word for word), and the versions App info showed.
