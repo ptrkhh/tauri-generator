@@ -1,5 +1,7 @@
 # Next Windows run: E's Open with and double-click checks, F's generator, the rest of D1-D4's, and G's Android checks on the phone
 
+**Optional since v1 (2026-12-01).** The user declared v1 on CI and emulator evidence, so this run no longer gates the release. Run it when convenient. Anything it finds is fixed in a v1.x release. Use the generator from the v1.0.0 release, or from a later CI run.
+
 Branch `main`. Plans:
 
 - `docs/superpowers/plans/2026-11-20-file-bridge-runtime-plumbing.md` (D1, merged);
@@ -151,6 +153,10 @@ Close every app afterwards. Delete the Documents folder from step 5.
   3. Ask me to leave Photopea open, go back to the file manager, and open a second `.psd` with **Photopea**. Expected: it opens in the running app as another tab.
   4. Ask me to send a `.psd` with **Share** › **Photopea**, edit it, and save. Expected: either it saves back, or a box says it was opened read-only and offers **Save a copy…**, which lets me pick where (never a silent success).
   5. Ask me to use Photopea's **File › Open**. Expected: Android's file picker; the chosen file opens, and File › Save writes back to it.
+- **Z9. Downloads (v1).**
+  1. In the Excalidraw app, ask me to draw a shape, then use its menu's **Export image…** › **PNG**. Expected: Android's picker asks where to save it, and the PNG is there afterwards.
+  2. In Photopea, ask me to use **File › Export as › PNG**, then **Save**. Expected: the same.
+  3. Ask me to cancel the picker once. Expected: nothing is saved, and no error box appears.
 
 ## 3. Extra results to record
 

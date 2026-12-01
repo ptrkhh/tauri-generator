@@ -205,6 +205,8 @@ Gates 1 (APK half), 3, 9 and 10.
 - **Tokens live in `Files.kt`, not `webwrap-bridge`,** under D1's rules.
 - **Generic sites get tier 3 only:** Android's WebView has no File System Access API.
 
+**Downloads, added before v1 (2026-12-01):** the page's `blob:` and `data:` downloads now go to Android's picker. Photopea's File › Export as is included, and a web download goes to the browser after the user is asked. See section 5 of the evidence.
+
 The Android half of gate 4. vscode.dev on Android stays best effort (base design non-goal).
 
 ### Decisions made here

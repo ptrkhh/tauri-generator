@@ -6,6 +6,8 @@
 
 **Initial platforms:** Windows and Android
 
+**v1 scope (user decision, 2026-12-01):** v1 ships without custom DNS: gates 12 and 13, the generator's DNS field and the runtimes' DoH proxy move to a later version. Code signing stays a non-goal: Windows outputs are unsigned, and APKs are signed with the generator's own key. v1 is declared on CI and emulator evidence. The hands-on PC and phone checks in `docs/windows-runs/NEXT.md` are optional follow-up, and anything they find is fixed in a v1.x release.
+
 ## Summary
 
 Build a local Windows desktop tool, `tauri_generator.exe`, that turns a website URL into two independently installable, single-file artifacts:
@@ -352,8 +354,8 @@ If a site saves by downloading a new file, the runtime may offer to replace the 
 9. A generated APK passes `apksigner verify` and its manifest contains the expected application ID, label, version code, and intent filters.
 10. Regeneration after an interrupted build uses a greater Android version code; restoration blocks updates until a version floor is verified, after which the next APK uses a greater code.
 11. Twitter and Facebook use separate Windows WebView2 data directories.
-12. A custom DoH test proves target lookups use the chosen endpoint.
-13. An unreachable DoH endpoint, or an Android WebView without proxy-override support, does not silently use system DNS.
+12. A custom DoH test proves target lookups use the chosen endpoint. (After v1.)
+13. An unreachable DoH endpoint, or an Android WebView without proxy-override support, does not silently use system DNS. (After v1.)
 14. The generator and runtime reject non-HTTPS website URLs.
 
 ## Delivery sequence
