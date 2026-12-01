@@ -83,6 +83,8 @@ logged 'delivered small.psd' 'live Photopea was ready and got the file' 240
 logged 'opened small.psd' 'Photopea opened it' 120
 # Photopea's own menu, as a person would (CI's Ctrl+S never reached it).
 tap_text File || { echo "FAIL: no File menu"; exit 1; }
+sleep 2
+adb exec-out screencap -p > files-out/menu.png
 tap_text Save || { echo "FAIL: no Save in the File menu"; exit 1; }
 logged 'saved small.psd' 'File > Save saved small.psd back' 120
 after=$(adb shell stat -c %Y "$DIR/small.psd" | tr -d '\r')
