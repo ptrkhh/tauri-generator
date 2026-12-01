@@ -57,9 +57,18 @@ open_with() { # <file> <app label>
     -a android.intent.action.VIEW -t vnd.android.document/directory \
     -d 'content://com.android.externalstorage.documents/document/primary%3ADownload' >/dev/null
   tap_text "$1" || { echo "FAIL: the Files app does not show $1"; exit 1; }
-  # Every generated app takes .psd, so Android asks which: once.
-  tap_text "$2" || { echo "FAIL: Android did not offer $2 for $1"; exit 1; }
-  tap_text 'Just once' || tap_text 'Once' || true
+  # Every generated app takes .psd, so Android asks which: once. The chooser
+  # can rebuild its list under a tap, leaving nothing chosen: then again.
+  for _ in 1 2 3; do
+    tap_text "$2" || { echo "FAIL: Android did not offer $2 for $1"; exit 1; }
+    sleep 1
+    tap_text 'Just once' || tap_text 'Once' || true
+    sleep 2
+    adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1 || true
+    adb shell cat /sdcard/ui.xml 2>/dev/null | grep -q 'text="Just once"' || return 0
+  done
+  echo "FAIL: Android's chooser never took $2"
+  exit 1
 }
 
 adb logcat -c
