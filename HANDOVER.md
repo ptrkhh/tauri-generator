@@ -1,6 +1,6 @@
 # WebWrap handover
 
-Updated 2026-12-01. The spikes and sub-projects A-D are finished; E and F are implemented and await their PC checks (T-V, W-Y). Phase 2 has started: G1, the Android template-rewrite spike, is done with a **go**. G2, the Android runtime, G3, the generator's APK output, and G4, files on Android, are built and pass CI and the emulator. Their phone checks (Z1-Z8) are queued; G closes when they pass. A fresh Codex/Claude session should start here:
+Updated 2026-12-01. The spikes and sub-projects A-D are finished; E and F are implemented and await their PC checks (T-V, W-Y). Phase 2 has started: G1, the Android template-rewrite spike, is done with a **go**. G2, the Android runtime, G3, the generator's APK output, and G4, files on Android, are built and pass CI and the emulator. Their phone checks Z1-Z6 and Z8 are queued; G closes when they pass. Z7, the file probe, ran on the user's tablet. A fresh Codex/Claude session should start here:
 
 - Work on `main` in the repository root. The `spike/photopea-windows-writeback` branch and its `.worktrees/photopea-windows-writeback` linked worktree were merged and removed; do not look for them.
 - Current code HEAD: check `git log -1 --format=%H` rather than trusting a hash recorded here, which goes stale as soon as the next commit lands.
@@ -60,7 +60,7 @@ The follow-on work was brainstormed on 2026-09-16. The Windows track is split in
 | D | File bridge and adapters | D1 runtime plumbing; D2 `vscode.dev`; D3 Photopea; D4 generic sites | 6, 7, 8, save half of 4 and 5 | **done**: D1 (6, 7, 8), D2 (save half of 5), D3 (save half of 4), D4 (generic sites), each reviewed and verified in CI, live sites included |
 | E | Association registration | HKCU registration, "Open with", first-launch offer | double-click half of 4 and 5 | **implemented**, verified in CI (registry round trip, stored command); gates close on the PC checks T-V |
 | F | Generator UI and discovery | Tauri shell, discovery chain and gallery, association editor | 1 | **implemented**, verified in CI on both architectures; PC checks W-Y queued |
-| G | Android APK (phase 2) | G1 spike; G2 runtime; G3 generator output; G4 files | 1 (APK half), 2, 3, 9, 10, Android half of 4 | **G1 done** (go); **G2-G4 done in CI and the emulator** (gates 1-3, 9, 10, 14 and the Android half of 4); phone checks Z1-Z8 queued |
+| G | Android APK (phase 2) | G1 spike; G2 runtime; G3 generator output; G4 files | 1 (APK half), 2, 3, 9, 10, Android half of 4 | **G1 done** (go); **G2-G4 done in CI and the emulator** (gates 1-3, 9, 10, 14 and the Android half of 4); Z7 done on the tablet; phone checks Z1-Z6 and Z8 queued |
 
 ### Sub-project B, done 2026-11-20
 
@@ -252,9 +252,9 @@ Evidence: [`docs/evidence/2026-12-01-android-generator.md`](docs/evidence/2026-1
 
 ### Sub-project G4, built 2026-12-01
 
-Evidence: [`docs/evidence/2026-12-01-android-files.md`](docs/evidence/2026-12-01-android-files.md). Branch `feat/android-files`. G closes when the phone checks Z7 and Z8 pass.
+Evidence: [`docs/evidence/2026-12-01-android-files.md`](docs/evidence/2026-12-01-android-files.md). Merged as `9089943`. Z7 ran on the user's tablet: Open with grants write, and Share grants read only. G closes when Z1-Z6 and Z8 pass.
 
-- **Measured first** (`spikes/android-files-probe`, CI job `files-probe`): the emulator's Files app grants write; `"wt"` works; 151 MB crosses each way in 2-3 s. Android types `.psd` as `image/x-photoshop`, so association filters also list Android's type (`crates/webwrap-apk/src/android-mime.types`). The probe APK is also Z7's phone probe; delete the spike and its job once Z7 is recorded.
+- **Measured first** (`spikes/android-files-probe`, CI job `files-probe`): the emulator's Files app grants write; `"wt"` works; 151 MB crosses each way in 2-3 s. Android types `.psd` as `image/x-photoshop`, so association filters also list Android's type (`crates/webwrap-apk/src/android-mime.types`). The spike and its job were deleted once Z7 was recorded; they are in history at `9089943`.
 - **`Files.kt`** owns tokens and the content resolver: VIEW, SEND and the picker in; acknowledged `ArrayBuffer` chunks both ways through a `WebMessageListener` limited to trusted main frames; saves staged, then written with `"wt"`; Save a copy for read-only grants and for documents with no file.
 - **`android-bridge.js`** makes `photopea.js` and `generic.js` run unchanged on Android. **Edit those two with both platforms in mind**: the windows workflow and the android workflow both run them.
 - **The runtime** opens Photopea in the Windows shell page, starts on every bundled-page load, revokes files when the top level leaves the trusted origins, and pads the page clear of the system bars (edge to edge had put Photopea's menu under the clock).
@@ -271,7 +271,7 @@ Evidence: [`docs/evidence/2026-12-01-android-files.md`](docs/evidence/2026-12-01
 
 **Phase 2**, each needing its own spec with the user:
 
-- Android APK generation (sub-project G, spec and plan approved): G1-G4 are built and pass CI; their phone checks are Z1-Z8 in the PC run, and G closes when they pass;
+- Android APK generation (sub-project G, spec and plan approved): G1-G4 are built and pass CI; their phone checks are Z1-Z6 and Z8 in the PC run, and G closes when they pass;
 - custom DNS over HTTPS: gates 12 and 13, and the generator's DNS field;
 - code signing.
 
