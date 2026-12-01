@@ -25,9 +25,6 @@ const BUNDLED: &str = "https://tauri.localhost/index.html";
 /// off limits, so the site cannot navigate to the app's own pages and IPC.
 static SITE_OPENED: AtomicBool = AtomicBool::new(false);
 
-/// Set when the bundled page first finishes loading and the start begins.
-static STARTED: AtomicBool = AtomicBool::new(false);
-
 /// The Photopea adapter's shell, the one bundled page the site may use.
 const SHELL: &str = "https://tauri.localhost/photopea.html";
 static SHELL_OPEN: AtomicBool = AtomicBool::new(false);
@@ -142,9 +139,15 @@ pub fn run() {
                     log(&format!("loaded {}", payload.url()));
                     // Start once the bundled page has loaded: a navigation
                     // to the site or to the error message, sent while that
-                    // first load was still running, was lost on a run.
-                    if payload.url().host_str() == Some("tauri.localhost")
-                        && !STARTED.swap(true, Ordering::SeqCst)
+                    // first load was still running, was lost on a run. Every
+                    // such load starts, not only the first: Android recreates
+                    // the activity, and its WebView, after Back at the root on
+                    // API 24-30. The error page (a fragment) and the Photopea
+                    // shell are not the bundled page.
+                    let url = payload.url();
+                    if url.host_str() == Some("tauri.localhost")
+                        && url.fragment().is_none()
+                        && url.as_str() != SHELL
                     {
                         #[cfg(target_os = "android")]
                         android::start(window);

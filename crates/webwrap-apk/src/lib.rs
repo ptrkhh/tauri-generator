@@ -207,13 +207,15 @@ fn leaf(line: u32, tag: &str, attr: Attr) -> [Event; 2] {
 }
 
 /// Android's own MIME type for an extension, which file managers send
-/// (`image/x-photoshop` for `.psd`, measured in G4).
+/// (`image/x-photoshop` for `.psd`, measured in G4). Never
+/// `application/octet-stream`: a filter for it would take every untyped file.
 fn android_mime(extension: &str) -> Option<&'static str> {
     let extension = extension.trim_start_matches('.').to_ascii_lowercase();
     include_str!("android-mime.types")
         .lines()
         .filter_map(|line| line.split_once(' '))
         .find_map(|(e, mime)| (e == extension).then_some(mime))
+        .filter(|mime| *mime != "application/octet-stream")
 }
 
 /// One VIEW/SEND filter for a file association, as MainActivity's child:
@@ -437,6 +439,7 @@ mod tests {
         assert_eq!(android_mime(".PSD"), Some("image/x-photoshop"));
         assert_eq!(android_mime("png"), Some("image/png"));
         assert_eq!(android_mime(".excalidraw"), None);
+        assert_eq!(android_mime(".bin"), None);
     }
 
     /// The real template, when CI (or a local run) points at it:

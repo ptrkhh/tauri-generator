@@ -27,7 +27,17 @@ assert.deepEqual(sent.splice(0).map((m) => JSON.parse(m)), [
 fromApp(JSON.stringify({ type: 'webwrap-file-end', token: 't1', ok: true }));
 assert.equal(files.length, 1);
 assert.deepEqual(files[0].additionalData, { type: 'webwrap-file', token: 't1', name: 'a.psd', size: 5 });
-assert.deepEqual([...new Uint8Array(files[0].getBuffer())], [1, 2, 3, 4, 5]);
+assert.deepEqual([...new Uint8Array(files[0].getBuffer(), 0, 5)], [1, 2, 3, 4, 5]);
+
+// A file or a save buffer too large for memory is reported, not left waiting.
+fromApp(JSON.stringify({ type: 'webwrap-file', token: 't9', name: 'huge.psd', size: 2 ** 53 }));
+fromApp(new Uint8Array([1]).buffer);
+fromApp(JSON.stringify({ type: 'webwrap-save-buffer', token: 't9', save: 3, size: 2 ** 53 }));
+assert.deepEqual(sent.splice(0).map((m) => JSON.parse(m)), [
+  { type: 'webwrap-file-abort', token: 't9' },
+  { type: 'webwrap-save-abort', save: 3 },
+]);
+assert.equal(files.length, 1);
 
 // A failed read delivers nothing.
 fromApp(JSON.stringify({ type: 'webwrap-file', token: 't2', name: 'b.psd', size: -1 }));

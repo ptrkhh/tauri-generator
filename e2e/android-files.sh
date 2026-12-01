@@ -26,18 +26,21 @@ logged() { # <pattern> <what> [seconds]
   exit 1
 }
 
-# Tap the first on-screen node whose text is $1, waiting up to 20 s.
+# Tap the first visible node whose text is $1, waiting up to 20 s. Web
+# pages also list hidden elements, with empty bounds: those are skipped.
 tap_text() { # <text>
   local xml match x1 y1 x2 y2
   for _ in $(seq 20); do
     adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1 || true
     xml=$(adb shell cat /sdcard/ui.xml 2>/dev/null || true)
-    match=$(grep -oE "text=\"$1\"[^>]*bounds=\"\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]\"" <<<"$xml" || true)
-    if [ -n "$match" ]; then
+    while read -r match; do
+      [ -n "$match" ] || continue
       read -r x1 y1 x2 y2 <<<"$(grep -oE '[0-9]+' <<<"${match##*bounds=}" | tr '\n' ' ')"
-      adb shell input tap $(((x1 + x2) / 2)) $(((y1 + y2) / 2))
-      return
-    fi
+      if [ "$x2" -gt "$x1" ] && [ "$y2" -gt "$y1" ]; then
+        adb shell input tap $(((x1 + x2) / 2)) $(((y1 + y2) / 2))
+        return
+      fi
+    done <<<"$(grep -oE "text=\"$1\"[^>]*bounds=\"\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]\"" <<<"$xml" || true)"
     sleep 1
   done
   echo "no \"$1\" on screen"
@@ -71,18 +74,17 @@ logged 'received small.psd' 'A received small.psd from the Files app'
 logged 'delivered small.psd' 'A delivered it to example.com'
 logged 'open-failed' 'example.com did not accept it, and A knows'
 
-echo "== Photopea: open from the Files app, save back with Ctrl+S"
+echo "== Photopea: open from the Files app, save back with File > Save"
 adb logcat -c
 open_with small.psd Photopea
 logged 'files-on photopea' 'the Photopea app turned files on'
 logged 'received small.psd' 'it received small.psd'
 logged 'delivered small.psd' 'live Photopea was ready and got the file' 240
-sleep 15
-# Focus Photopea's canvas, then its own Save shortcut.
-read -r w h <<<"$(adb shell wm size | grep -oE '[0-9]+x[0-9]+' | tail -1 | tr x ' ')"
-adb shell input tap $((w / 2)) $((h / 2))
-adb shell input keycombination 113 47 # CTRL_LEFT S
-logged 'saved small.psd' 'Ctrl+S saved small.psd back' 120
+logged 'opened small.psd' 'Photopea opened it' 120
+# Photopea's own menu, as a person would (CI's Ctrl+S never reached it).
+tap_text File || { echo "FAIL: no File menu"; exit 1; }
+tap_text Save || { echo "FAIL: no Save in the File menu"; exit 1; }
+logged 'saved small.psd' 'File > Save saved small.psd back' 120
 after=$(adb shell stat -c %Y "$DIR/small.psd" | tr -d '\r')
 [ "$after" != "$before" ] || { echo "FAIL: small.psd was not written"; exit 1; }
 magic=$(adb shell head -c 4 "$DIR/small.psd")

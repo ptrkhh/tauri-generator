@@ -126,6 +126,8 @@
       // Photopea may shorten a name it is given, so keep the one it stored.
       files.set(token, { name, stem: tagged.name, format: formatOf(name) });
       notice(`Opened ${name}`);
+      // For the Android log and its tests; Windows has its own notices.
+      if (ANDROID) post({ type: 'webwrap-opened', token });
     } else {
       post({ type: 'webwrap-open-failed', tokens: [token] });
       notice(`Photopea could not open ${name}`);
