@@ -1,5 +1,6 @@
 package dev.webwrap.runtime
 
+import android.app.AlertDialog
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
@@ -13,6 +14,7 @@ import android.webkit.GeolocationPermissions
 import android.webkit.JsPromptResult
 import android.webkit.JsResult
 import android.webkit.PermissionRequest
+import android.webkit.URLUtil
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
@@ -69,11 +71,21 @@ class MainActivity : TauriActivity() {
     this.webView = webView
     // Android's WebView has no downloads. blob: and data: links are caught
     // in the page (android-bridge.js); a download from the web goes to the
-    // browser, which has its own downloads.
-    webView.setDownloadListener { url, _, _, _, _ ->
+    // browser, which has its own downloads. Any frame can start one, an ad's
+    // too, with no tap: so the user is asked first.
+    webView.setDownloadListener { url, _, disposition, mime, _ ->
       val uri = Uri.parse(url)
-      if (uri.scheme == "https" || uri.scheme == "http") openInBrowser(this, uri)
-      else Log.i("webwrap", "download-dropped ${uri.scheme}")
+      if (uri.scheme != "https" && uri.scheme != "http") {
+        Log.i("webwrap", "download-dropped ${uri.scheme}")
+      } else if (!isFinishing && !isDestroyed) {
+        Log.i("webwrap", "download-ask ${uri.host}")
+        AlertDialog.Builder(this)
+          .setTitle("Download ${URLUtil.guessFileName(url, disposition, mime)}?")
+          .setMessage("It downloads in your browser, from ${uri.host}.")
+          .setPositiveButton("Open browser") { _, _ -> openInBrowser(this, uri) }
+          .setNegativeButton("Cancel", null)
+          .show()
+      }
     }
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
     webView.post {

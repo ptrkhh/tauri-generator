@@ -114,8 +114,8 @@ sleep 2
 adb exec-out screencap -p > files-out/picker.png
 tap_text '(Save|SAVE)' || { echo "FAIL: no Save in Android's picker"; exit 1; }
 logged 'saved [^ ]+[.]png' 'the app wrote it where the picker pointed'
-png=$(adb shell ls "$DIR" | tr -d '\r' | grep '[.]png$' | head -1)
-[ -n "$png" ] || { echo "FAIL: no PNG in $DIR"; adb shell ls -R /sdcard | grep '[.]png' || true; exit 1; }
+png=$(adb logcat -d -s webwrap | tr -d '\r' | sed -n 's/.* saved \([^ ]*[.]png\)$/\1/p' | tail -1)
+adb shell ls "$DIR/$png" >/dev/null 2>&1 || { echo "FAIL: no $png in $DIR"; adb shell ls -R /sdcard | grep '[.]png' || true; exit 1; }
 magic=$(adb exec-out head -c 4 "$DIR/$png" | od -An -tx1 | tr -d ' \n')
 [ "$magic" = 89504e47 ] || { echo "FAIL: $png is not a PNG: $magic"; exit 1; }
 echo "ok: $png saved in $DIR, a PNG"

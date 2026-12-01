@@ -30,9 +30,8 @@
   let acked = null;
   /** save id -> the buffer the page fills. */
   const saves = new Map();
-  /** The download the app is answering: { bytes, done }. */
-  let downloading = null;
-  let downloads = Promise.resolve();
+  /** Downloads for the app, the first one in hand: { bytes, name }. */
+  const downloads = [];
 
   const abort = () => {
     send({ type: 'webwrap-file-abort', token: incoming.info.token });
@@ -83,8 +82,8 @@
       }
       case 'webwrap-save-buffer': {
         if (message.token === 'download') {
-          if (!downloading) return;
-          saves.set(message.save, downloading.bytes);
+          if (!downloads.length) return send({ type: 'webwrap-save-abort', save: message.save });
+          saves.set(message.save, downloads[0].bytes);
           return post(JSON.stringify({ type: 'webwrap-save-commit', token: 'download', save: message.save }));
         }
         let buffer;
@@ -98,9 +97,10 @@
       }
       case 'webwrap-save-result':
         if (message.token !== 'download') return emit('message', { data: message });
-        downloading?.done();
-        downloading = null;
-        return;
+        downloads.shift();
+        // Cancelled or failed: the rest go too, so a page cannot open picker after picker.
+        if (!message.ok) downloads.length = 0;
+        return nextDownload();
       case 'webwrap-save-ack': {
         const resolve = acked;
         acked = null;
@@ -133,16 +133,15 @@
       .catch((error) => console.error('webwrap:', error));
   };
 
+  const nextDownload = () => {
+    const first = downloads[0];
+    if (first) send({ type: 'webwrap-download', size: first.bytes.byteLength, name: first.name });
+  };
   /** Ask the app to save `bytes` where the user picks, one download at a time. */
   const download = (bytes, name) => {
     if (!(bytes instanceof ArrayBuffer)) return;
-    downloads = downloads.then(
-      () =>
-        new Promise((done) => {
-          downloading = { bytes, done };
-          send({ type: 'webwrap-download', size: bytes.byteLength, name: String(name || 'download') });
-        }),
-    );
+    downloads.push({ bytes, name: String(name || 'download') });
+    if (downloads.length === 1) nextDownload();
   };
 
   window.__webwrapBridge = Object.freeze({
@@ -158,22 +157,45 @@
 
   /** Hand each blob: or data: download link's bytes to `deliver` instead. */
   function catchDownloads(deliver) {
-    const { HTMLAnchorElement, EventTarget } = window;
+    const { HTMLAnchorElement, EventTarget, URL, Blob } = window;
     const fetch = window.fetch.bind(window);
+    // The page's blob: URLs and their blobs, read directly: a fetch is subject
+    // to the site's Content-Security-Policy, and pages often revoke a URL as
+    // soon as click() returns.
+    const blobs = new Map();
+    const create = URL.createObjectURL;
+    const revoke = URL.revokeObjectURL;
+    URL.createObjectURL = function (object) {
+      const url = create.call(this, object);
+      if (object instanceof Blob) blobs.set(url, object);
+      return url;
+    };
+    URL.revokeObjectURL = function (url) {
+      blobs.delete(url);
+      return revoke.call(this, url);
+    };
+    const binary = (text) => Uint8Array.from(text, (c) => c.charCodeAt(0)).buffer;
+    const read = async (href) => {
+      const blob = blobs.get(href);
+      if (blob) return blob.arrayBuffer();
+      // A link's href is ASCII: anything else is percent-encoded UTF-8.
+      const data = /^data:[^,]*?(;base64)?,(.*)$/is.exec(href);
+      if (data) return binary(data[1] ? atob(unescape(data[2])) : unescape(data[2]));
+      // A blob: URL made elsewhere (a worker).
+      return (await fetch(href)).arrayBuffer();
+    };
     const caught = (a) => a instanceof HTMLAnchorElement && a.hasAttribute('download') && /^(blob|data):/i.test(a.href);
     const take = (a) => {
       const name = a.download || 'download';
-      // Fetched at once: pages often revoke a blob: URL as soon as click() returns.
-      fetch(a.href)
-        .then((response) => response.arrayBuffer())
+      read(a.href)
         .then((bytes) => deliver(bytes, name))
         .catch((error) => console.error('webwrap: download', error));
     };
-    // A link in the page, clicked by the user or by script.
+    // A link in the page, clicked by the user or by script; in a shadow root too.
     window.addEventListener(
       'click',
       (event) => {
-        const a = event.target?.closest?.('a');
+        const a = event.composedPath?.().find((node) => node instanceof HTMLAnchorElement);
         if (a && caught(a)) {
           event.preventDefault();
           take(a);

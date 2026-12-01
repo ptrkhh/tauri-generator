@@ -272,6 +272,10 @@ class Files(private val activity: Activity) {
     val refuse = { reply.postMessage(json("type" to "webwrap-save-result", "token" to token, "ok" to false)) }
     if ((hasFile(token) && token !in tokens) || size <= 0 || size > MAX_BYTES || save != null) {
       log("save-refused")
+      // A save the page asked for reports its own failure; a download has only this.
+      if (token == DOWNLOAD) {
+        alert("Could not save $name", if (save != null) "another file is still being saved" else "it is empty or larger than 4 GB")
+      }
       return refuse()
     }
     val label = tokens[token]?.name ?: name
