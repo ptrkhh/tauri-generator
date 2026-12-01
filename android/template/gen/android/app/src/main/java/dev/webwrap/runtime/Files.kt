@@ -28,6 +28,7 @@ import java.util.concurrent.Executors
  * so other origins and Photopea's frame never see it. Bytes cross as
  * ArrayBuffer chunks, each acknowledged, both ways; android-bridge.js makes
  * this look like WebView2's chrome.webview to photopea.js and generic.js.
+ * The page's downloads come here too, as saves with no file (DOWNLOAD).
  *
  * A save is staged in the cache first, so the original is truncated only
  * once every byte has arrived, and the staged copy outlives a failed write.
@@ -74,8 +75,12 @@ class Files(private val activity: Activity) {
   private val writer = Executors.newSingleThreadExecutor()
   private val random = SecureRandom()
 
-  /** Turn files on for main frames on `origins`, which get `script` first. */
-  fun enable(webView: WebView, script: String, origins: List<String>, mode: String) {
+  /**
+   * Turn files on for main frames on `origins`, which get `script` first.
+   * Frames on `frames` (Photopea's, in the shell page) get it too, only to
+   * hand their downloads to the page; they never reach this class.
+   */
+  fun enable(webView: WebView, script: String, origins: List<String>, frames: List<String>, mode: String) {
     if (enabled) return
     if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER) ||
       !WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT) ||
@@ -90,7 +95,7 @@ class Files(private val activity: Activity) {
     // Photopea runs in the shell's frame, a third party to tauri.localhost:
     // its sign-in and settings need its cookies.
     if (mode == "photopea") CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true)
-    WebViewCompat.addDocumentStartJavaScript(webView, script, this.origins)
+    WebViewCompat.addDocumentStartJavaScript(webView, script, this.origins + frames)
     WebViewCompat.addWebMessageListener(webView, "__webwrap", this.origins) { _, message, origin, main, reply ->
       if (main && "${origin.scheme}://${origin.authority}" in this.origins) onMessage(message, reply)
     }
@@ -242,6 +247,12 @@ class Files(private val activity: Activity) {
       "webwrap-opened" -> log("opened ${tokens[token]?.name}")
       "webwrap-pick-file" -> if (mode == "photopea") pick()
       "webwrap-save" -> if (mode == "photopea") begin(token, m.optLong("size"), m.optString("name"), reply)
+      // A blob: or data: download the page caught (android-bridge.js).
+      "webwrap-download" -> {
+        val name = m.optString("name").ifEmpty { "download" }
+        log("download $name")
+        begin(DOWNLOAD, m.optLong("size"), name, reply)
+      }
       "webwrap-save-abort" -> save?.takeIf { it.id == m.optInt("save") && !it.writing }?.let {
         finish(it, false, "there is not enough memory for it")
       }
@@ -253,11 +264,18 @@ class Files(private val activity: Activity) {
 
   // ---- Saving ---------------------------------------------------------------
 
-  /** `token` is empty for a document with no file yet: it is saved as a copy. */
+  /** A save's token names its file, unless it is empty (a document with no
+   * file yet) or DOWNLOAD: then the user picks where it goes. */
+  private fun hasFile(token: String) = token.isNotEmpty() && token != DOWNLOAD
+
   private fun begin(token: String, size: Long, name: String, reply: JavaScriptReplyProxy) {
     val refuse = { reply.postMessage(json("type" to "webwrap-save-result", "token" to token, "ok" to false)) }
-    if ((token.isNotEmpty() && token !in tokens) || size <= 0 || size > MAX_BYTES || save != null) {
+    if ((hasFile(token) && token !in tokens) || size <= 0 || size > MAX_BYTES || save != null) {
       log("save-refused")
+      // A save the page asked for reports its own failure; a download has only this.
+      if (token == DOWNLOAD) {
+        alert("Could not save $name", if (save != null) "another file is still being saved" else "it is empty or larger than 4 GB")
+      }
       return refuse()
     }
     val label = tokens[token]?.name ?: name
@@ -291,7 +309,7 @@ class Files(private val activity: Activity) {
         when {
           closed.isFailure -> finish(s, false, reason(closed.exceptionOrNull()!!))
           s.failed || s.written != s.size -> finish(s, false, "only ${s.written} of ${s.size} bytes arrived")
-          s.token.isEmpty() -> saveAs(s)
+          !hasFile(s.token) -> saveAs(s)
           t == null -> finish(s, false, "the file was closed")
           writable(t.uri) -> write(s, t.uri, copy = false)
           else -> offerCopy(s, "${t.name} was opened read-only, so it cannot be saved back.")
@@ -397,7 +415,7 @@ class Files(private val activity: Activity) {
         val uri = data?.data
         if (!ok || uri == null || s.done) return true.also { finish(s, false) }
         // Later saves of this document go to the copy.
-        if (s.token.isNotEmpty()) tokens[s.token] = Token(uri, s.name, s.size)
+        if (hasFile(s.token)) tokens[s.token] = Token(uri, s.name, s.size)
         write(s, uri, copy = true)
       }
       else -> return false
@@ -426,5 +444,7 @@ class Files(private val activity: Activity) {
     const val MAX_BYTES = 4L shl 30
     const val OPEN = 0x5701
     const val SAVE_AS = 0x5702
+    /** The token of a download's save (android-bridge.js). */
+    const val DOWNLOAD = "download"
   }
 }

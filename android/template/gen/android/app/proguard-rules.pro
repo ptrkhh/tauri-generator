@@ -21,6 +21,6 @@
 #-renamesourcefileattribute SourceFile
 # Called from Rust through JNI (android/template/src/lib.rs), so R8 sees no use.
 -keep class dev.webwrap.runtime.MainActivity {
-    public void enableFiles(java.lang.String, java.lang.String, java.lang.String);
+    public void enableFiles(java.lang.String, java.lang.String, java.lang.String, java.lang.String);
     public void revokeFiles();
 }

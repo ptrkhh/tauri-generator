@@ -104,3 +104,34 @@ An independent review of the branch found 3 bugs, 5 risks and 2 questions, plus 
 - **Older:** G2's start-once flag left a recreated activity on "Loading…" without files. Every load of the bundled page now starts.
 
 Not done: sending a save straight from the page's bytes, to skip the copy into the save buffer. Windows makes the same copy, and saved 151 MB through it (D3).
+
+## 5. Downloads, added before v1 (2026-12-01)
+
+Branch `feat/android-downloads`. Android's WebView has no downloads, and the template never added any. So a site's own downloads did nothing: Excalidraw's Save to disk and Export image, and Photopea's File › Export as. The user chose to fix this before v1.
+
+**What was built:**
+
+- **`android-bridge.js` catches download links.** A link with a `download` attribute and a `blob:` or `data:` URL is caught when it is clicked in the page (a capture listener on the window, shadow roots included) or clicked by script while never added to the page (`HTMLAnchorElement.prototype.click` and `dispatchEvent`).
+- **It reads the bytes without fetching.** For a `blob:` link it reads the page's own `Blob`, remembered from `URL.createObjectURL`. A `data:` link it decodes itself. So neither the site's Content-Security-Policy nor a revoke straight after `click()` can lose the download. Only a `blob:` URL made elsewhere, such as in a worker, is fetched.
+- **The bytes go to `Files.kt` as a `webwrap-download`.** That is a save with token `download` and no file, ending in `ACTION_CREATE_DOCUMENT` with the link's name. Downloads go one at a time. Cancelling or failing one drops any queued after it, so a page cannot open picker after picker. A refused download (another save running, empty, or over 4 GB) says so in a box.
+- **Photopea's frame gets the bridge too**, through `Plan.frames` and the document-start script's origin rules, but not the `__webwrap` object. There it only passes its downloads to the shell page (`postMessage` to `https://tauri.localhost`). `photopea.js` accepts them from that frame alone, on Android only.
+- **A download from the web** (`http(s)`, `Content-Disposition`) goes to the browser through a `DownloadListener`, after a box asks the user. Any frame can start one without a tap, an ad's included.
+
+**Review:** an independent review found no protocol, JNI or Windows bug. It raised two risks and one silent failure, all fixed on the branch:
+- an unasked browser hand-off from any frame;
+- a `fetch` that the site's CSP could block;
+- a refused download that said nothing.
+
+Also fixed from the review: picker after picker from a looping page; a stray download buffer left the save open; links in shadow roots; and the emulator check now reads the exact file it saved.
+
+**CI on `682d81f`:** android 46672749237 and windows 46672749721 both passed.
+
+| Check | Where | Result |
+| --- | --- | --- |
+| Photopea's **File › Export as › PNG**, tapped in live Photopea, reaches the app as a download from Photopea's frame; Android's picker saves it; `second.png` is in Downloads and begins with the PNG signature | emulator | pass |
+| `android-bridge.js`: a script click on a detached link with its blob revoked at once; a dispatched `data:` link (percent-encoded UTF-8); a base64 `data:` link; a link in a shadow root; a worker's blob (fetched); one at a time; a cancel drops the queue; a stray buffer is given back; links without `download`, web links and other events left alone; Photopea's frame posts to the shell, and a frame in any other page is left alone | android workflow (`android-bridge.test.mjs`) | pass |
+| G1-G4's emulator checks with the new runtime, and Windows unchanged (`photopea.js` only gained an Android branch) | both workflows | pass |
+
+One run failed before reaching the download step: Android's chooser rebuilt its list under the tap that picked the app. The check now taps again when the chooser is still open.
+
+**Not automated:** the box before a web download, and a generic site's download on a real page. The top-frame catch is the same code that runs in Photopea's frame, and is unit-tested. The optional phone check Z9 covers both.

@@ -1,6 +1,6 @@
 # WebWrap handover
 
-Updated 2026-12-01. The spikes and sub-projects A-D are finished; E and F are implemented and await their PC checks (T-V, W-Y). Phase 2 has started: G1, the Android template-rewrite spike, is done with a **go**. G2, the Android runtime, G3, the generator's APK output, and G4, files on Android, are built and pass CI and the emulator. Their phone checks Z1-Z6 and Z8 are queued; G closes when they pass. Z7, the file probe, ran on the user's tablet. A fresh Codex/Claude session should start here:
+Updated 2026-12-01. **v1 is released as `v1.0.0`**, on CI and emulator evidence (user decision, 2026-12-01). Sub-projects A-G are built and pass CI: Windows apps, the generator, and Android APKs with files and downloads. Custom DNS (gates 12 and 13) is deferred to a later version, and there is no code signing. The hands-on PC and phone checks in `docs/windows-runs/NEXT.md` were never run in full. They are optional follow-up, and what they find is fixed in v1.x. A fresh Codex/Claude session should start here:
 
 - Work on `main` in the repository root. The `spike/photopea-windows-writeback` branch and its `.worktrees/photopea-windows-writeback` linked worktree were merged and removed; do not look for them.
 - Current code HEAD: check `git log -1 --format=%H` rather than trusting a hash recorded here, which goes stale as soon as the next commit lands.
@@ -60,7 +60,7 @@ The follow-on work was brainstormed on 2026-09-16. The Windows track is split in
 | D | File bridge and adapters | D1 runtime plumbing; D2 `vscode.dev`; D3 Photopea; D4 generic sites | 6, 7, 8, save half of 4 and 5 | **done**: D1 (6, 7, 8), D2 (save half of 5), D3 (save half of 4), D4 (generic sites), each reviewed and verified in CI, live sites included |
 | E | Association registration | HKCU registration, "Open with", first-launch offer | double-click half of 4 and 5 | **implemented**, verified in CI (registry round trip, stored command); gates close on the PC checks T-V |
 | F | Generator UI and discovery | Tauri shell, discovery chain and gallery, association editor | 1 | **implemented**, verified in CI on both architectures; PC checks W-Y queued |
-| G | Android APK (phase 2) | G1 spike; G2 runtime; G3 generator output; G4 files | 1 (APK half), 2, 3, 9, 10, Android half of 4 | **G1 done** (go); **G2-G4 done in CI and the emulator** (gates 1-3, 9, 10, 14 and the Android half of 4); Z7 done on the tablet; phone checks Z1-Z6 and Z8 queued |
+| G | Android APK (phase 2) | G1 spike; G2 runtime; G3 generator output; G4 files | 1 (APK half), 2, 3, 9, 10, Android half of 4 | **G1 done** (go); **G2-G4 done in CI and the emulator** (gates 1-3, 9, 10, 14 and the Android half of 4); Z7 done on the tablet; downloads added for v1; phone checks Z1-Z6, Z8 and Z9 optional |
 
 ### Sub-project B, done 2026-11-20
 
@@ -259,21 +259,14 @@ Evidence: [`docs/evidence/2026-12-01-android-files.md`](docs/evidence/2026-12-01
 - **`android-bridge.js`** makes `photopea.js` and `generic.js` run unchanged on Android. **Edit those two with both platforms in mind**: the windows workflow and the android workflow both run them.
 - **The runtime** opens Photopea in the Windows shell page, starts on every bundled-page load, revokes files when the top level leaves the trusted origins, and pads the page clear of the system bars (edge to edge had put Photopea's menu under the clock).
 - **CI drives Android's own UI** (`e2e/android-files.sh`): it taps the file in the Files app, picks the app in the chooser, and uses Photopea's File › Save through uiautomator. `adb shell input keycombination` never reached Photopea.
+- **Downloads, added before v1** (evidence section 5): `android-bridge.js` catches `blob:` and `data:` download links, Photopea's frame included, and `Files.kt` saves them through Android's picker (token `download`). A web download goes to the browser after a box asks. CI exports a PNG from live Photopea and saves it through the picker.
 
-## Immediate next step: the PC run, then phase 2
+## After v1
 
-**The hands-on PC run queued in `docs/windows-runs/NEXT.md`:**
-
-- E's T-V, F's W-Y, then F, J and L-S of D1-D4.
-- The 2026-11-21 run (`docs/windows-runs/2026-11-21-results.md`) passed A-E, G-I and K.
-- Its F failure was the check, not the app: the inline link it clicked has no `target`, so it rightly stays in the app.
-- Its J failure was real and is fixed: vscode.dev binds Ctrl+O to Open Folder as well, so `vscode.js` now runs Open File, and `e2e/vscode-live.mjs` checks it in CI.
-
-**Phase 2**, each needing its own spec with the user:
-
-- Android APK generation (sub-project G, spec and plan approved): G1-G4 are built and pass CI; their phone checks are Z1-Z6 and Z8 in the PC run, and G closes when they pass;
-- custom DNS over HTTPS: gates 12 and 13, and the generator's DNS field;
-- code signing.
+- **Optional hands-on run** (`docs/windows-runs/NEXT.md`): E's T-V, F's W-Y, F, J and L-S of D1-D4, and the phone checks Z1-Z6, Z8 and Z9. The 2026-11-21 run (`docs/windows-runs/2026-11-21-results.md`) passed A-E, G-I and K. Its F failure was the check, not the app. Its J failure was real and is fixed: vscode.dev binds Ctrl+O to Open Folder as well, so `vscode.js` now runs Open File, and `e2e/vscode-live.mjs` checks it in CI. Fix what the run finds in a v1.x release.
+- **Custom DNS over HTTPS**, the next version: gates 12 and 13, the generator's DNS field, and the runtimes' DoH proxy (base design, "Per-app custom DNS"). It needs its own spec with the user.
+- **Code signing** is not planned. Windows outputs are unsigned. APKs are signed with the generator's own key.
+- **Releases:** tag `vX.Y.Z` on `main` and attach `tauri_generator-x64.exe` and `tauri_generator-arm64.exe` from that commit's windows run (`acceptance-<triple>` artifacts) to a GitHub release. The release notes list what changed and what is not in it.
 
 ## How work runs now (since 2026-11-19)
 
@@ -296,7 +289,7 @@ The user's Windows PC is a slow ARM64 laptop (Snapdragon X Plus), so it never co
 
 ## Resume guardrails
 
-Read the full plan before editing. Continue the subagent-driven workflow with one implementer and a review checkpoint per task. Preserve the no-sidecar and failure-preservation invariants. Do not claim the product is complete from these spikes; they are packaging and file-write proofs, not the final generator.
+Read the full plan before editing. Continue the subagent-driven workflow with one implementer and a review checkpoint per task. Preserve the no-sidecar and failure-preservation invariants. v1 was declared on CI and emulator evidence: say so, rather than describing hand checks as passed when they were never run.
 
 Sub-project A closes no release gate. B closed gates 11 and 14. C closed the Windows half of gate 1 (reworded to two files per app) and gate 3. D1 closed gates 6, 7, and 8. D2 closed the save half of gate 5, and D3 the save half of gate 4. D4 closes no gate. The "Open with" and double-click halves of gates 4 and 5 belong to E. E is implemented and CI-verified, but these halves must not be described as proven until the PC checks T-V pass. Gate 1 also needs F and the phase-2 APK.
 

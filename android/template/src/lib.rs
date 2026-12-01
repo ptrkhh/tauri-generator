@@ -48,6 +48,9 @@ struct Plan {
     /// Runs first in main frames on `origins`.
     script: String,
     origins: Vec<String>,
+    /// Frames on these origins (Photopea's, in the shell page) get `script`
+    /// too, only to hand their downloads to the page.
+    frames: Vec<String>,
     /// `photopea` (opens, saves, picks) or `generic` (opens only).
     mode: &'static str,
 }
@@ -69,6 +72,7 @@ fn plan(spec: &AppSpec) -> Plan {
             url: SHELL.parse().expect("a fixed, valid URL"),
             script: format!("{bridge}\n{shell}"),
             origins: vec!["https://tauri.localhost".into()],
+            frames: vec![site.origin().ascii_serialization()],
             mode: "photopea",
         };
     }
@@ -80,6 +84,7 @@ fn plan(spec: &AppSpec) -> Plan {
         url: site,
         script: format!("{bridge}\n{generic}"),
         origins: spec.trusted_origins.clone(),
+        frames: Vec::new(),
         mode: "generic",
     }
 }
@@ -222,12 +227,15 @@ mod android {
         let origins = env
             .new_string(plan.origins.join("\n"))
             .map_err(fail("files"))?;
+        let frames = env
+            .new_string(plan.frames.join("\n"))
+            .map_err(fail("files"))?;
         let mode = env.new_string(plan.mode).map_err(fail("files"))?;
         env.call_method(
             activity,
             "enableFiles",
-            "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V",
-            &[(&script).into(), (&origins).into(), (&mode).into()],
+            "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V",
+            &[(&script).into(), (&origins).into(), (&frames).into(), (&mode).into()],
         )
         .map_err(fail("files"))?;
         Ok(())

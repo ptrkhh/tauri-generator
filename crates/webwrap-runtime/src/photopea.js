@@ -74,6 +74,9 @@
   addEventListener('message', (event) => {
     if (!frame || event.source !== frame.contentWindow || event.origin !== PHOTOPEA.origin) return;
     const data = event.data;
+    // Android: a download in Photopea's frame (File > Export as), which
+    // android-bridge.js caught there. WebView2 downloads it itself.
+    if (ANDROID && data?.type === 'webwrap-download') return void bridge.download(data.bytes, data.name);
     if (data === 'Open') return void post({ type: 'webwrap-pick-file' });
     if (data === 'done') {
       if (!ready) {
